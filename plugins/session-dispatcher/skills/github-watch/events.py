@@ -546,8 +546,15 @@ def sendable(text):
 POSTABLE = ('reviewer', 'advisor', 'investigator')
 
 
-def digest(body):
-    return hashlib.sha256(body.encode()).hexdigest()
+def destination(events):
+    """(owner/repo, number) when every grouped event points at the same thread, else None."""
+    found = {re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:#[\w-]+)?', one.get('url', '')) for one in events}
+    where = {match and match.groups() for match in found}
+    return where.pop() if len(where) == 1 else None
+
+
+def digest(where, body):
+    return hashlib.sha256(f'{where}\n{body}'.encode()).hexdigest()
 
 
 def post(folder, thread, agent, sum_, connect=None):
@@ -557,16 +564,16 @@ def post(folder, thread, agent, sum_, connect=None):
         events = threads(book, ('draft',)).get(thread)
         if not events or agent not in events[-1].get('drafts', []) or agent not in POSTABLE:
             raise SystemExit(f'no draft to post for {thread}')
-        where = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:#[\w-]+)?', events[-1]['url'])
-        if not where or where[1] not in config.get('repos', []):
+        where = destination(events)
+        if not where or where[0] not in config.get('repos', []):
             raise SystemExit(f'{thread} is not in a configured repository')
         with open(draft_path(folder, thread, agent), encoding='utf-8') as file:
             body = sendable(file.read())
-        if not body or digest(body) != sum_:
+        if not body or digest(f'{where[0]}#{where[1]}', body) != sum_:
             raise SystemExit('the draft changed since it was shown: read it again')
         unsure = False
         try:
-            (connect or comment)(config.get('user', ''), where[1], where[2], body)
+            (connect or comment)(config.get('user', ''), *where, body)
         except subprocess.TimeoutExpired:  # GitHub may have taken it: never offer it again
             unsure = True
         log(book, thread, 'posted', agent=agent, **({'note': 'timed out, check the thread'} if unsure else {}))
@@ -596,10 +603,12 @@ def desk(folder):
     drafts, trouble = [], []
     for thread, events in threads(book, ('draft',)).items():
         for agent in events[-1].get('drafts', []):
+            found = destination(events)
+            where = f'{found[0]}#{found[1]}' if found else ''
             try:
                 with open(draft_path(folder, thread, agent), encoding='utf-8') as file:
                     drafts.append({'thread': thread, 'title': events[-1]['title'], 'url': events[-1]['url'], 'agent': agent, 'at': events[-1]['changed'], 'text': (text := file.read(20000)),
-                                   'post': sendable(text) if agent in POSTABLE else '', 'sum': digest(sendable(text))})
+                                   'post': sendable(text) if agent in POSTABLE and where else '', 'to': where, 'sum': digest(where, sendable(text))})
             except FileNotFoundError:
                 trouble.append(f'{thread}: the draft of {agent} is missing')
     # Drafts written by hand (no thread and agent) are shown to read, never posted from the page.
@@ -744,9 +753,6 @@ def main(args):
         print(front(folder))
     elif command == 'work':
         print(json.dumps(mywork(folder), ensure_ascii=False))
-    elif command == 'post' and len(rest) == 3:
-        post(folder, *rest)
-        print(f'Posted on {rest[0]}.')
     elif command == 'desk':
         print(json.dumps(desk(folder), ensure_ascii=False))
     elif command == 'list':

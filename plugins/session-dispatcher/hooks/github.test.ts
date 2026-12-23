@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { draftRows, gitFolders, isRead, match, openClaims } from './github'
+import { draftRows, gitFolders, isRead, match, openClaims, runsPost } from './github'
 
 test('the agents can run read commands only', async () => {
   for (const command of [
@@ -78,5 +78,7 @@ test('files go to the agent named after the thread, or to the session that claim
 })
 
 test('an agent cannot post a draft itself', () => {
-  expect(isRead('python3 -I /p/skills/github-watch/events.py post api#1 reviewer abc')).toBe(false)
+  expect(isRead('python3 -I /p/hooks/post.py api#1 reviewer abc')).toBe(false)
+  expect(runsPost('cd /p && python3 -I hooks/post.py api#1 reviewer abc')).toBe(true)
+  expect(runsPost('python3 -I /p/skills/github-watch/events.py list')).toBe(false)
 })

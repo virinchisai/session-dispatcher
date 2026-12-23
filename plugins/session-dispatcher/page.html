@@ -603,7 +603,7 @@ const SHEETS = {
         readDesk()
       }, 'post ' + key)
       return group('card', el('b', `${one.thread} ${one.title}`), el('p', `${one.agent} · ${clock(one.at)}`, 'soft'),
-        el('pre', one.post || one.text, 'wrap'), ...(one.post ? [el('p', `Approving posts this as a comment on ${one.thread}.`, 'soft'), group('acts', post)] : [el('p', 'Not postable from here: approve it in the Dispatcher chat.', 'soft')]))
+        el('pre', one.post || one.text, 'wrap'), ...(one.post ? [el('p', `Approving posts this as a comment on ${one.to}.`, 'soft'), group('acts', post)] : [el('p', 'Not postable from here: approve it in the Dispatcher chat.', 'soft')]))
     }), ...(book.drafts.length ? [] : [el('p', 'No drafts are waiting.', 'soft')]))]
   },
   work() {

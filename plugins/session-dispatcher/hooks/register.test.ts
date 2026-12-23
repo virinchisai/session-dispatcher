@@ -172,7 +172,7 @@ test('approving a draft runs post with exactly what the page showed', ON, async 
   const w = world($, on, { agents: SESSIONS, requests: [{ action: 'post', thread: 'api#1', agent: 'advisor', sum: 'abc' }] })
   await w.command()
   await settle()
-  expect(w.calls.find(argv => argv.includes('post'))?.slice(-4)).toEqual(['post', 'api#1', 'advisor', 'abc'])
+  expect(w.calls.find(argv => String(argv[2]).endsWith('/hooks/post.py'))?.slice(-3)).toEqual(['api#1', 'advisor', 'abc'])
 })
 
 test('a message reaches a listed session, marked as no approval; others are refused', ON, async ($, on) => {

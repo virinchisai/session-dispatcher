@@ -244,7 +244,9 @@ with tempfile.TemporaryDirectory() as folder:
     os.makedirs(f'{folder}/drafts')
     ev.write(ev.draft_path(folder, 'api#1', 'advisor'), 'note to me\nDRAFT:\n    Looks right.\n')
     shown = ev.desk(folder)['drafts'][0]
-    assert shown['post'] == 'Looks right.'
+    assert shown['post'] == 'Looks right.' and shown['to'] == 'acme/api#1'
+    two = {**one, 'url': 'https://github.com/acme/web/issues/1'}
+    assert ev.destination([one, two]) is None, 'two repositories under one name: nothing to post to'
     sent = []
     send = lambda *args: sent.append(args)
     try:
