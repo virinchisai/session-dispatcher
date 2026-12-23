@@ -1,4 +1,4 @@
-"""Plays the mod's side of the pipe against server.py. Run: /usr/bin/python3 -I server_test.py"""
+"""Plays the mod's side of the pipe against server.py. Run: python3 -I server_test.py"""
 import importlib.util
 import json
 import os
@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 server = subprocess.Popen(
-    ['/usr/bin/python3', '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server.py')],
+    [sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server.py')],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
 )
 seen, slow = [], []

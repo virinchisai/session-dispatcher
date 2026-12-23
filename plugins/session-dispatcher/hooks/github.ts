@@ -108,7 +108,7 @@ async function roleOf($: EngineInterface, plugin: string, id: string) {
 }
 
 async function says($: EngineInterface, python: string, question: 'inside' | 'checkout', path: string) {
-  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, question, path])
+  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, question, path], { cwd: $.plugin.root })
   return ran.exitCode === 0 && ran.stdout.trim() === 'yes'
 }
 
@@ -140,7 +140,7 @@ export function guard(on: Parameters<Register>[0], plugin: string, python: strin
 export async function newEvents($: EngineInterface, python: string): Promise<number> {
   const ran = await $.process.run(
     [python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'scan', '--every', String(WATCH_MS / 1000 - 30)],
-    { timeoutMs: 120_000 },
+    { cwd: $.plugin.root, timeoutMs: 120_000 },
   )
   if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
   const said = JSON.parse(ran.stdout) as { new?: number; ping?: boolean; error?: string }
@@ -161,14 +161,14 @@ export async function noteUsage($: EngineInterface, state: string, limits: reado
 
 /** Lets one free agent study. events.py holds the limits, so several open sessions cannot exceed them together. */
 export async function study($: EngineInterface, python: string) {
-  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study'], { timeoutMs: 330_000 })
+  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study'], { cwd: $.plugin.root, timeoutMs: 330_000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
   const said = JSON.parse(ran.stdout) as { lesson?: number; agent?: string }
   if (said.lesson) await $.ui.toast(`The ${said.agent} proposes lesson ${said.lesson}: see the Learning tab`)
 }
 
 export async function setStudy($: EngineInterface, python: string, to = '') {
-  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study', to === 'on' ? 'on' : 'off'])
+  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study', to === 'on' ? 'on' : 'off'], { cwd: $.plugin.root })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
   return to === 'on' ? 'Free agents may study.' : 'Studying is off.'
 }
@@ -223,7 +223,7 @@ export async function jobs($: EngineInterface, python: string, state: string, se
   claimsSeen = new Set(claims.map(one => one.item))
   if (fresh.length) {
     void $.process
-      .run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'files', ...fresh.slice(0, 5).map(one => one.item)], { timeoutMs: 60_000 })
+      .run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'files', ...fresh.slice(0, 5).map(one => one.item)], { cwd: $.plugin.root, timeoutMs: 60_000 })
       .catch(() => undefined)
   }
   return match(ledger, claims, seats)

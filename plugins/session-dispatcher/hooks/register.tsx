@@ -89,7 +89,8 @@ const within = (folders: string[], cwd: string) =>
 
 /** The bundled skill reads this: it cannot see the plugin's options. */
 async function share($: EngineInterface, cfg: Config) {
-  await $.process.run(['mkdir', '-p', cfg.state])
+  const make = (await windows($)) ? ['python3', '-I', '-c', 'import os,sys;os.makedirs(sys.argv[1],exist_ok=True)', cfg.state] : ['mkdir', '-p', cfg.state]
+  await $.process.run(make, { cwd: $.plugin.root })
   const { folders, repos, user, exclude, claude, study } = cfg
   await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude, study }, null, 2)}\n`)
 }
@@ -296,7 +297,7 @@ function pace(all: Step[]) {
 
 /** find, tail and head, which Windows does not have. */
 const unix = async ($: EngineInterface, argv: string[]) =>
-  $.process.run((await windows($)) ? ['python3', '-I', `${$.plugin.root}/hooks/files.py`, ...argv] : argv)
+  $.process.run((await windows($)) ? ['python3', '-I', `${$.plugin.root}/hooks/files.py`, ...argv] : argv, { cwd: $.plugin.root })
 
 async function office($: EngineInterface, to = '') {
   const cfg = await config($)
@@ -419,7 +420,7 @@ async function* lines($: EngineInterface, child: Child) {
 /** One request from the web page. Never throws: the server waits for exactly one reply. */
 /** Posts the draft the user read on the Drafts tab and confirmed. */
 async function post($: EngineInterface, { thread = '', agent = '', sum = '' }: Request) {
-  const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/hooks/post.py`, thread, agent, sum])
+  const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/hooks/post.py`, thread, agent, sum], { cwd: $.plugin.root })
   return ran.exitCode === 0 ? ran.stdout.trim() : `Not posted: ${ran.stderr.slice(-200)}`
 }
 
@@ -429,7 +430,7 @@ async function ownWork($: EngineInterface, state: string): Promise<string[]> {
   const held = await $.fs.read(`${state}/work.json`).then(text => JSON.parse(String(text))).catch(() => ({}))
   if (!looking && !(Date.now() - Date.parse(held.at) < 600_000)) {
     looking = true
-    void $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'work'], { timeoutMs: 120_000 }).catch(() => undefined).finally(() => { looking = false })
+    void $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'work'], { cwd: $.plugin.root, timeoutMs: 120_000 }).catch(() => undefined).finally(() => { looking = false })
   }
   return held.own ?? []
 }
@@ -445,7 +446,7 @@ async function answer($: EngineInterface, request: Request) {
     }
     // Read when one of the other tabs is open.
     if (request.action === 'desk' || request.action === 'work') {
-      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, request.action])
+      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, request.action], { cwd: $.plugin.root })
       if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
       return request.action === 'work' ? { work: JSON.parse(ran.stdout) } : { desk: JSON.parse(ran.stdout) }
     }
@@ -468,7 +469,7 @@ let web: Promise<string> | undefined
 
 /** Starts server.py, answers its requests until it exits, resolves with the link. */
 async function serve($: EngineInterface): Promise<string> {
-  const { token: child } = await $.process.open({ argv: ['python3', '-I', `${$.plugin.root}/server.py`] })
+  const { token: child } = await $.process.open({ argv: ['python3', '-I', `${$.plugin.root}/server.py`], cwd: $.plugin.root })
   const out = lines($, child)
   const first = await out.next()
   if (first.done) throw new Error('server.py exited before printing its link')

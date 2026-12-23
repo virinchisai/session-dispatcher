@@ -53,6 +53,9 @@ TOPICS = {'reviewer': 'reviewing pull requests: which checks catch real bugs and
           'patcher': 'writing small, safe bug fixes with a regression test',
           'doctor': 'noticing coding agents that are stuck, loop or fail silently'}
 # hooks/github.ts lets the agents run gh from these places only.
+if os.name == 'nt':
+    # Windows would run a gh.exe or git.exe lying in the current folder before the one on PATH.
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
 GH_AT = ('/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh')
 HEAD_OF = '''query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){defaultBranchRef{name}
  issueOrPullRequest(number:$number){... on PullRequest{headRefName isCrossRepository}}}}'''

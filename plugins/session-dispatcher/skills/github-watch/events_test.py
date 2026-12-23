@@ -170,54 +170,55 @@ with tempfile.TemporaryDirectory() as folder:
     assert ev.kept(folder, 'patcher') == [] and refused(ev.lesson, folder, 'boss', 'x') and refused(ev.lesson, folder, 'all', 'x' * 201)
 
 # Studying: the limits, the switch, one claim for two at once, and what the child process may do.
-with tempfile.TemporaryDirectory() as folder:
-    fake, seen = f'{folder}/claude', f'{folder}/seen'
-    def answers(said):
-        with open(fake, 'w') as file:
-            file.write(f"#!/bin/sh\npwd > {seen}\nfor one in \"$@\"; do echo \"$one\" >> {seen}; done\ncat > {seen}.ask\ncat <<'END'\n{said}\nEND\n")
-        os.chmod(fake, 0o755)
-    def usage(five, week, at=None):
-        ev.write(f'{folder}/usage.json', json.dumps({'five_hour': five, 'seven_day': week, 'at': at or ev.stamp(ev.now())}))
-    def runs():
-        return ev.read(f'{folder}/events.json', {}).get('studies', [])
-    good = json.dumps({'total_cost_usd': 0.0412, 'structured_output': {'rule': 'Read the failing test first.', 'source': 'https://example.com/a'}})
-    ev.write(f'{folder}/config.json', json.dumps({'claude': fake}))
-    answers(good)
-    usage(10, 10)
-    assert 'options' in ev.study(folder)['skipped'], 'off unless the option is on'
-    ev.write(f'{folder}/config.json', json.dumps({'claude': fake, 'study': True}))
-    for five, week in ((60, 10), (10, 60), (None, 10)):
-        usage(five, week)
-        assert 'skipped' in ev.study(folder), (five, week)
-    usage(10, 10, ev.stamp(ev.now() - datetime.timedelta(hours=2)))
-    assert 'fresh' in ev.study(folder)['skipped']
-    os.remove(f'{folder}/usage.json')
-    assert 'fresh' in ev.study(folder)['skipped'] and not runs()
-    usage(59.9, 59.9)
-    with ev.ledger(folder) as book:
-        book['study'] = 'off'
-    assert ev.study(folder) == {'skipped': 'turned off'}
-    with ev.ledger(folder) as book:
-        book['study'], book['events'] = 'on', {'a': {'thread': 'api#1', 'state': 'new'}}
-    assert ev.study(folder) == {'skipped': 'agents have work'} and not runs()
-    with ev.ledger(folder) as book:
-        book['events'] = {}
-    assert ev.study(folder) == {'lesson': 1, 'agent': 'reviewer'}
-    assert ev.kept(folder, 'reviewer') == [], 'a find is only proposed'
-    assert ev.desk(folder)['lessons'][0]['source'] == 'https://example.com/a' and ev.desk(folder)['study']['runs'][0]['usd'] == 0.041
-    place, *argv = open(seen).read().splitlines()
-    assert not os.path.exists(place) and not place.startswith(os.path.realpath(folder))
-    for pair in (('--model', 'haiku'), ('--max-budget-usd', '0.5'), ('--tools', 'WebSearch,WebFetch'), ('--allowedTools', 'WebSearch,WebFetch')):
-        assert argv[argv.index(pair[0]) + 1] == pair[1], pair
-    assert {'--safe-mode', '--strict-mcp-config', '--no-session-persistence'} <= set(argv)
-    assert 'Read the failing' not in ev.front(folder) and '1 reviewer: found on the web' in ev.front(folder), 'web text reaches no session before the user kept it'
-    answers(json.dumps({'structured_output': {'rule': 'x' * 201, 'source': 'javascript:alert(1)'}}))
-    assert 'failed' in ev.study(folder) and len(ev.desk(folder)['lessons']) == 1 and len(runs()) == 2, 'a bad answer counts and proposes nothing'
-    answers(good)
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        both = list(pool.map(lambda _: ev.study(folder), range(2)))
-    assert sorted(len(one) for one in both) == [1, 2] and len(runs()) == 3, 'two at once: one runs'
-    assert '3 of 3' in ev.study(folder)['skipped']
+if os.name != 'nt':  # the stand-in claude is a shell script
+    with tempfile.TemporaryDirectory() as folder:
+        fake, seen = f'{folder}/claude', f'{folder}/seen'
+        def answers(said):
+            with open(fake, 'w') as file:
+                file.write(f"#!/bin/sh\npwd > {seen}\nfor one in \"$@\"; do echo \"$one\" >> {seen}; done\ncat > {seen}.ask\ncat <<'END'\n{said}\nEND\n")
+            os.chmod(fake, 0o755)
+        def usage(five, week, at=None):
+            ev.write(f'{folder}/usage.json', json.dumps({'five_hour': five, 'seven_day': week, 'at': at or ev.stamp(ev.now())}))
+        def runs():
+            return ev.read(f'{folder}/events.json', {}).get('studies', [])
+        good = json.dumps({'total_cost_usd': 0.0412, 'structured_output': {'rule': 'Read the failing test first.', 'source': 'https://example.com/a'}})
+        ev.write(f'{folder}/config.json', json.dumps({'claude': fake}))
+        answers(good)
+        usage(10, 10)
+        assert 'options' in ev.study(folder)['skipped'], 'off unless the option is on'
+        ev.write(f'{folder}/config.json', json.dumps({'claude': fake, 'study': True}))
+        for five, week in ((60, 10), (10, 60), (None, 10)):
+            usage(five, week)
+            assert 'skipped' in ev.study(folder), (five, week)
+        usage(10, 10, ev.stamp(ev.now() - datetime.timedelta(hours=2)))
+        assert 'fresh' in ev.study(folder)['skipped']
+        os.remove(f'{folder}/usage.json')
+        assert 'fresh' in ev.study(folder)['skipped'] and not runs()
+        usage(59.9, 59.9)
+        with ev.ledger(folder) as book:
+            book['study'] = 'off'
+        assert ev.study(folder) == {'skipped': 'turned off'}
+        with ev.ledger(folder) as book:
+            book['study'], book['events'] = 'on', {'a': {'thread': 'api#1', 'state': 'new'}}
+        assert ev.study(folder) == {'skipped': 'agents have work'} and not runs()
+        with ev.ledger(folder) as book:
+            book['events'] = {}
+        assert ev.study(folder) == {'lesson': 1, 'agent': 'reviewer'}
+        assert ev.kept(folder, 'reviewer') == [], 'a find is only proposed'
+        assert ev.desk(folder)['lessons'][0]['source'] == 'https://example.com/a' and ev.desk(folder)['study']['runs'][0]['usd'] == 0.041
+        place, *argv = open(seen).read().splitlines()
+        assert not os.path.exists(place) and not place.startswith(os.path.realpath(folder))
+        for pair in (('--model', 'haiku'), ('--max-budget-usd', '0.5'), ('--tools', 'WebSearch,WebFetch'), ('--allowedTools', 'WebSearch,WebFetch')):
+            assert argv[argv.index(pair[0]) + 1] == pair[1], pair
+        assert {'--safe-mode', '--strict-mcp-config', '--no-session-persistence'} <= set(argv)
+        assert 'Read the failing' not in ev.front(folder) and '1 reviewer: found on the web' in ev.front(folder), 'web text reaches no session before the user kept it'
+        answers(json.dumps({'structured_output': {'rule': 'x' * 201, 'source': 'javascript:alert(1)'}}))
+        assert 'failed' in ev.study(folder) and len(ev.desk(folder)['lessons']) == 1 and len(runs()) == 2, 'a bad answer counts and proposes nothing'
+        answers(good)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            both = list(pool.map(lambda _: ev.study(folder), range(2)))
+        assert sorted(len(one) for one in both) == [1, 2] and len(runs()) == 3, 'two at once: one runs'
+        assert '3 of 3' in ev.study(folder)['skipped']
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
     asked = []
