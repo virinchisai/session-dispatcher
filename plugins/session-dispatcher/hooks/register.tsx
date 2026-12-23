@@ -408,7 +408,7 @@ async function answer($: EngineInterface, request: Request) {
     if (request.action === 'office') {
       const seats = await office($, request.to)
       const cfg = await config($)
-      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo) }
+      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo) }
     }
     // Read when one of the other tabs is open.
     if (request.action === 'desk') {

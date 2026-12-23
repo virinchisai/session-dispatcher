@@ -38,6 +38,8 @@
   #counts { display: flex; flex-wrap: wrap; gap: 2px 14px; flex: 1 1 200px; color: var(--soft) }
   #counts b { color: var(--ink); font-variant-numeric: tabular-nums }
   #counts .hot, #counts .hot b { color: var(--warn) }
+  #counts .count { border: 0; background: none; box-shadow: none; padding: 0; min-height: 0; font: inherit; color: inherit; cursor: pointer }
+  #counts .count:hover { text-decoration: underline }
   #buttons { display: flex; flex-wrap: wrap; gap: 6px }
   #menu { display: none }
   #tabs { flex-basis: 100%; display: flex; gap: 4px; overflow-x: auto }
@@ -466,13 +468,26 @@ function drawRooms() {
   if (!all.length) at('sessions').append(el('p', 'No sessions are open.', 'soft'))
 
   const asks = unanswered().length
-  const count = (n, what, hot) => { const node = el('span', undefined, hot && n ? 'hot' : ''); node.append(el('b', n), ' ' + what); return node }
+  // A click on a number says who it counts; a second click puts that away.
+  const count = (n, what, hot, who) => {
+    const node = button(undefined, () => {
+      if (!who) return choose(tab === 'approvals' ? 'office' : 'approvals')
+      const text = `${what}: ${who.join(', ') || 'no one'}`
+      at('note').textContent = at('note').textContent === text ? '' : text
+    }, 'count ' + what)
+    node.className = hot && n ? 'count hot' : 'count'
+    node.append(el('b', n), ' ' + what)
+    return node
+  }
+  const names = list => list.map(one => one.name)
+  const inMood = (...moods) => names(all.filter(one => moods.includes(moodOf(one))))
+  const subs = names(all.flatMap(one => one.agents))
   at('counts').replaceChildren(
     count(asks, 'for you', true),
-    count(all.filter(one => moodOf(one) === 'ask').length, 'waiting', true),
-    count(all.filter(one => ['work', 'wait'].includes(moodOf(one))).length, 'working'),
-    count(all.length, 'sessions'),
-    count(all.reduce((sum, one) => sum + one.agents.length, 0), 'subagents'),
+    count(inMood('ask').length, 'waiting', true, inMood('ask')),
+    count(inMood('work', 'wait').length, 'working', false, inMood('work', 'wait')),
+    count(all.length, 'sessions', false, names(all)),
+    count(subs.length, 'subagents', false, subs),
   )
   fillTo()
   filter()
@@ -719,6 +734,7 @@ async function lookAround() {
         if (data.error) throw new Error(data.error)
         if (failed) { failed = false; at('note').textContent = '' }
         office = data.office
+        usage = data.usage ?? {}
         hire(data.jobs, data.racks)
         const files = JSON.stringify(data.jobs)
         if (files !== fetches) { fetches = files; redraw(() => drawFetches(data.jobs)) }
@@ -833,7 +849,8 @@ function show() {
 }
 
 // ---- The office: one room per project folder, one person per session. Drawn in code, no image files. ----
-const RW = 176, RH = 128, HALL = 44, DOOR = 88
+// A room's contents keep their own coordinates, PX in from its left wall, with spare floor below them.
+const RW = 224, RH = 152, PX = 24, HALL = 44, DOOR = 88
 const LOBBY = ' lobby', LOUNGE = ' lounge', SERVERS = ' servers', SIGN = ' sign-off', SHOTS = ' screenshots', COURIER = ' courier'  // a folder path never starts with a space
 const still = matchMedia('(prefers-reduced-motion: reduce)')
 const scene = at('scene')
@@ -854,6 +871,7 @@ const from = (list, seed, step) => list[Math.floor(seed / step) % list.length]
 const place = slot => ({ x: (slot >> 1) * RW, y: slot % 2 ? RH + HALL : 0, top: slot % 2 === 0 })
 const columns = () => Math.max(...[...rooms.values()].map(room => room.slot >> 1)) + 1
 const tall = RH * 2 + HALL
+const inside = slot => { const at = place(slot); return { ...at, x: at.x + PX } }
 
 // Where people stand, inside a room. `lane` is the free strip they reach it from.
 // The order spreads the first few people out, so their names do not collide.
@@ -898,7 +916,7 @@ const spotsOf = key => (key === SIGN ? QUEUE : key === LOUNGE ? REST : key === L
 
 /** The way from a spot to the middle of the hallway, in world coordinates. */
 function wayOut({ key, spot }) {
-  const { x, y, top } = place(rooms.get(key).slot)
+  const { x, y, top } = inside(rooms.get(key).slot)
   const lane = top ? 116 : 44
   const steps = [[spot.x, spot.y], [spot.x, spot.lane]]
   if (spot.lane !== lane) steps.push([14, spot.lane], [14, lane])
@@ -907,7 +925,7 @@ function wayOut({ key, spot }) {
 }
 function route(a, b) {
   if (a.key !== b.key) return [...wayOut(a), ...wayOut(b).reverse()]
-  const { x, y } = place(rooms.get(a.key).slot)
+  const { x, y } = inside(rooms.get(a.key).slot)
   const steps = [[a.spot.x, a.spot.lane]]
   if (a.spot.lane !== b.spot.lane) steps.push([14, a.spot.lane], [14, b.spot.lane])
   steps.push([b.spot.x, b.spot.lane], [b.spot.x, b.spot.y])
@@ -922,7 +940,7 @@ function freeSpot(key, turn = 0) {
 /** A place next to someone, to hand something over. */
 const beside = ({ key, spot }) => ({ key, spot: { ...spot, x: spot.x + 11, y: spot.dir === 'down' ? spot.lane : spot.y + 10, dir: 'left', sit: false } })
 function stand(one) {
-  const { x, y } = place(rooms.get(one.at.key).slot)
+  const { x, y } = inside(rooms.get(one.at.key).slot)
   Object.assign(one, { x: x + one.at.spot.x, y: y + one.at.spot.y, dir: one.at.spot.dir, path: [], box: 0 })
 }
 function send(one, to, box = 0) {
@@ -1315,30 +1333,33 @@ const gloom = () => {
   return Math.min(1, Math.max(0, Math.abs(hour - 13) - 5) / 2)
 }
 const PAD = 420
+// The plan limits, as last reported by any session.
+let usage = {}
+const used = () => [['five_hour', 'Session'], ['seven_day', 'Week']].map(([kind, name]) => (kind in usage ? ` · ${name} ${Math.round(usage[kind])}%` : '')).join('')
 const dayPart = date => { const h = date.getHours(); return h >= 5 && h < 12 ? 'Morning' : h >= 12 && h < 17 ? 'Afternoon' : h >= 17 && h < 20 ? 'Evening' : 'Night' }
 const LAMPS = 96  // one street lamp every so many pixels
 let base = null  // everything that never moves, drawn once per layout
 let baseGloom = 0
 
 function drawRoom(g, key, room) {
-  const { x, y, top } = place(room.slot)
+  const { x, y, top } = inside(room.slot), left = x - PX
   const seed = hash(key)
   const [wall, trim] = key === LOBBY ? ['#e9dcc3', '#c7b18a'] : key === LOUNGE ? ['#d9c3d6', '#a988a8'] : key === SERVERS ? ['#53607f', '#3b4663'] : key === SIGN ? ['#b9cbb4', '#7f9a7c']
     : from([['#cfe0dc', '#94b5ae'], ['#f0d3bd', '#cf9d7c'], ['#d3d6ee', '#9ea3cf'], ['#ece2b4', '#c2b26e'], ['#cfe3f0', '#90b4cc']], seed, 1)
   const plank = key === LOBBY ? ['#e6e2da', '#d6d0c4'] : key === LOUNGE ? ['#a9744d', '#9b6844'] : key === SERVERS ? ['#c3c9d4', '#b3bac8'] : from([['#d8c5a4', '#cbb691'], ['#c9ccd2', '#bcc0c8'], ['#cfae86', '#c19f76']], seed, 11)
-  box(g, '#343748', x - 4, y - 4, RW + 8, RH + 8)
-  box(g, plank[0], x, y + 28, RW, RH - 28)
+  box(g, '#343748', left - 4, y - 4, RW + 8, RH + 8)
+  box(g, plank[0], left, y + 28, RW, RH - 28)
   if (key === LOBBY || key === SERVERS) {
-    for (let i = 0; i < 11; i++) for (let j = 0; j < 7; j++) if ((i + j) % 2) box(g, plank[1], x + i * 16, y + 28 + j * 16, 16, Math.min(16, RH - 28 - j * 16))
+    for (let i = 0; i < RW / 16; i++) for (let j = 0; j < (RH - 28) / 16; j++) if ((i + j) % 2) box(g, plank[1], left + i * 16, y + 28 + j * 16, 16, Math.min(16, RH - 28 - j * 16))
   } else {
-    for (let j = 0; j < 100; j += 8) {
-      box(g, plank[1], x, y + 28 + j, RW, 1)
-      for (let i = (j * 5) % 48; i < RW; i += 48) box(g, plank[1], x + i, y + 28 + j, 1, Math.min(8, 100 - j))
+    for (let j = 0; j < RH - 28; j += 8) {
+      box(g, plank[1], left, y + 28 + j, RW, 1)
+      for (let i = (j * 5) % 48; i < RW; i += 48) box(g, plank[1], left + i, y + 28 + j, 1, Math.min(8, RH - 28 - j))
     }
   }
-  box(g, wall, x, y, RW, 28)
-  box(g, trim, x, y + 25, RW, 3)
-  box(g, '#0002', x, y + 28, RW, 3)
+  box(g, wall, left, y, RW, 28)
+  box(g, trim, left, y + 25, RW, 3)
+  box(g, '#0002', left, y + 28, RW, 3)
   // windows, on the outer wall only
   const sky = baseGloom > 0.6 ? ['#1d2850', '#2c3a6b'] : baseGloom > 0.15 ? ['#e58f63', '#f2bd85'] : ['#8ccbee', '#c6e8f8']
   if (key === SERVERS) {
@@ -1387,7 +1408,7 @@ function drawRoom(g, key, room) {
     box(g, '#6f5a96', x + 142, y + 82, 22, 14)  // mat
     box(g, '#8a74b3', x + 143, y + 83, 20, 12)
   } else if (key === SERVERS) {
-    box(g, '#8d97ad', x + 14, y + 92, RW - 28, 3)  // cable duct
+    box(g, '#8d97ad', left + 14, y + 92, RW - 28, 3)  // cable duct
   } else if (key === SIGN) {
     box(g, '#7d3b45', x + 40, y + 48, 112, 74)
     box(g, '#96505a', x + 43, y + 51, 106, 68)
@@ -1449,7 +1470,7 @@ function drawBase() {
 
 /** Furniture that people can be in front of or behind, sorted with them by `y`. */
 function furniture(key, room, time) {
-  const { x, y } = place(room.slot)
+  const { x, y } = inside(room.slot)
   const seed = hash(key)
   const put = (dy, paint) => ({ y: y + dy, paint: () => paint() })
   if (key === LOBBY) return [
@@ -1601,7 +1622,7 @@ function paint(time) {
     const seated = [...people.values()].filter(one => one.room === key && !one.boss && !one.leaving).length
     pill(seated ? `${room.name} · ${seated}` : room.name, sx(x + RW / 2), sy(y - 4) - 4, { back: '#23263a', ink: '#fff', wide: RW * cam.z - 24, bold: true })
   }
-  const store = place(rooms.get(SERVERS).slot)
+  const store = inside(rooms.get(SERVERS).slot)
   if (cam.z >= 1.5) racks.forEach((name, i) => pill(name, sx(store.x + rackX(i)), sy(store.y + 46) - 10, { back: '#1d2130', ink: '#dfe6f5', wide: rackGap() * cam.z - 16 }))
   const turn = Math.floor(time / 4000)
   const talkers = {}
@@ -1627,7 +1648,7 @@ function paint(time) {
   const names = new Map([...people.values()].filter(one => one.job && !one.leaving).map(one => [one.job.by, shirtOf(one.job)]))
   const free = clear()
   const date = new Date()
-  pill(`${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${dayPart(date)}`, free.x + free.w / 2, 16, { back: '#23263a', ink: '#fff', wide: 260, bold: true })
+  pill(`${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${dayPart(date)}${used()}`, free.x + free.w / 2, 16, { back: '#23263a', ink: '#fff', wide: 460, bold: true })
   ;[...names].sort().forEach(([by, color], i) => {
     pill(`     ${by}`, free.x + 90, 24 + i * 22, { back: '#23263a', ink: '#fff', wide: 150 })
     box(ctx, color, free.x + 90 - ctx.measureText(cut(`     ${by}`, 150)).width / 2, 19 + i * 22, 10, 10)
@@ -1697,9 +1718,9 @@ scene.onpointermove = event => {
   }
 }
 const inShots = event => {
-  const { x, y } = place(rooms.get(SHOTS).slot)
+  const { x, y } = inside(rooms.get(SHOTS).slot)
   const dx = cam.x + event.offsetX / cam.z - x, dy = cam.y + event.offsetY / cam.z - y
-  return dx >= 0 && dx < RW && dy >= 0 && dy < RH
+  return dx >= -PX && dx < RW - PX && dy >= 0 && dy < RH
 }
 scene.onpointerup = event => {
   const click = drag && !drag.far
