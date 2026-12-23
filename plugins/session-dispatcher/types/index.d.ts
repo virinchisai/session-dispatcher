@@ -11,7 +11,7 @@ export type View = {
   queue: string
   claimsRead: boolean
   claims: { item: string; session: string; status: string }[]
-  sessions: { id: string; name: string; status: string; waitingFor: string }[]
+  sessions: { id: string; name: string; status: string; waitingFor: string; cwd: string }[]
   /** Who a pass or a request goes to: the background one, else the single `Dispatcher` window. */
   dispatcher: { id: string; kind: string } | null
   /** What is missing from the configuration, or empty. */
@@ -25,3 +25,6 @@ declare module 'claude-code' {
     'session-dispatcher': { view: Shaped<View | null>; note: Shaped<string> }
   }
 }
+
+/** The files of one pull request or issue, on their way to the session or subagent `to`. */
+export type Job = { thread: string; title: string; files: string[]; more: number; at: string; to: string; who: string }

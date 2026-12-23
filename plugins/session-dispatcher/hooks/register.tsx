@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { BoardRow, Step, View } from '../types'
+import { draftRows, guard, jobs, newEvents, WATCH_MS } from './github'
 
 const NAME = 'session-dispatcher'
 const PASS = `/${NAME}:dispatch`
@@ -27,11 +28,13 @@ type Agent = {
   waitingFor?: string
 }
 
-type Request = { action: string; to?: string; text?: string }
+type Request = { action: string; to?: string; text?: string; n?: number }
 
 type Config = {
   folders: string[]
   repos: string[]
+  user: string
+  watch: boolean
   exclude: string[]
   claude: string
   permissionMode: string
@@ -59,6 +62,8 @@ async function config($: EngineInterface): Promise<Config> {
   return {
     folders: list(options.folders).map(one => one.replace(/^~(?=\/|$)/, home).replace(/(?<=.)\/+$/, '')),
     repos: list(options.repos),
+    user: String(options.githubUser ?? '').trim(),
+    watch: options.watch === true || options.watch === 'true',
     exclude: list(options.exclude).map(one => one.toLowerCase()),
     claude,
     permissionMode: String(options.permissionMode || 'default'),
@@ -73,8 +78,8 @@ const within = (folders: string[], cwd: string) =>
 /** The bundled skill reads this: it cannot see the plugin's options. */
 async function share($: EngineInterface, cfg: Config) {
   await $.process.run(['mkdir', '-p', cfg.state])
-  const { folders, repos, exclude, claude } = cfg
-  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, exclude, claude }, null, 2)}\n`)
+  const { folders, repos, user, exclude, claude } = cfg
+  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude }, null, 2)}\n`)
 }
 
 async function agents($: EngineInterface): Promise<Agent[]> {
@@ -122,7 +127,7 @@ async function ensure($: EngineInterface): Promise<string> {
     }
     await share($, cfg)
     const ran = await $.process.run(
-      [cfg.claude, '--bg', `/loop 60m ${PASS}`, '--name', NAME, '--permission-mode', cfg.permissionMode, '--add-dir', cfg.state],
+      [cfg.claude, '--bg', `/loop 60m ${PASS}`, '--name', NAME, '--model', 'sonnet', '--permission-mode', cfg.permissionMode, '--add-dir', cfg.state],
       { cwd: cfg.folders[0], timeoutMs: 60_000 },
     )
     if (ran.exitCode !== 0) throw new Error(`start failed: ${ran.stderr.slice(0, 600)}`)
@@ -246,29 +251,45 @@ function steps(raw: string): Step[] {
   return found.slice(-30).map(({ id, ...step }) => ({ ...step, running: id !== undefined && !done.has(id) }))
 }
 
-/** What one listed session, and its subagents, are doing now. */
-async function activity($: EngineInterface, id = '') {
-  const target = (await load($)).sessions.find(one => one.id !== '' && one.id === id)
-  if (!target) return { error: 'No listed session there.' }
+/** The sessions the page may show and write to. */
+const sessionsOf = (cfg: Config, all: Agent[]) =>
+  all
+    .filter(a => a.pid !== undefined && a.cwd && within(cfg.folders, a.cwd))
+    .filter(a => !cfg.exclude.some(word => `${a.name} ${a.cwd}`.toLowerCase().includes(word)))
+    .map(a => ({
+      id: a.sessionId ?? '',
+      name: a.name ?? '(unnamed)',
+      status: a.status ?? a.state ?? '?',
+      waitingFor: a.waitingFor ?? '',
+      cwd: a.cwd ?? '',
+    }))
+
+/** What every listed session, and its subagents, are doing now. The one the page has open (`to`) comes with more steps. */
+async function office($: EngineInterface, to = '') {
+  const cfg = await config($)
+  const seated = sessionsOf(cfg, await agents($)).filter(one => one.id !== '')
   const find = async (...args: string[]) =>
     (await $.process.run(['find', ...args])).stdout.split('\n').filter(Boolean)
   const tail = async (path: string) => (await $.process.run(['tail', '-c', '262144', path])).stdout
-  const [path] = await find((await config($)).projects, '-maxdepth', '2', '-name', `${target.id}.jsonl`)
-  if (!path) return { error: 'No transcript yet.' }
-  // A subagent writes its own file; one touched in the last two minutes counts as active.
-  const busy = await find(`${path.slice(0, -'.jsonl'.length)}/subagents`, '-name', 'agent-*.jsonl', '-mmin', '-2')
-  const agents = await Promise.all(
-    busy.slice(0, 5).map(async file => {
-      const meta = await $.fs.read(file.replace(/\.jsonl$/, '.meta.json')).then(
-        text => JSON.parse(String(text)),
-        () => ({}),
+  return Promise.all(
+    seated.map(async one => {
+      const [path] = await find(cfg.projects, '-maxdepth', '2', '-name', `${one.id}.jsonl`)
+      if (!path) return { ...one, steps: [], agents: [] }
+      // A subagent writes its own file; one touched in the last two minutes counts as active.
+      const busy = await find(`${path.slice(0, -'.jsonl'.length)}/subagents`, '-name', 'agent-*.jsonl', '-mmin', '-2')
+      const helpers = await Promise.all(
+        busy.slice(0, 5).map(async file => {
+          const meta = await $.fs.read(file.replace(/\.jsonl$/, '.meta.json')).then(
+            text => JSON.parse(String(text)),
+            () => ({}),
+          )
+          const last = steps(await tail(file)).at(-1)?.text ?? ''
+          return { id: file.slice(file.lastIndexOf('/') + 1), name: short(meta.description ?? meta.agentType ?? 'subagent'), last }
+        }),
       )
-      const last = steps(await tail(file)).at(-1)?.text ?? ''
-      return { name: short(meta.description ?? meta.agentType ?? 'subagent'), last }
+      return { ...one, steps: steps(await tail(path)).slice(one.id === to ? -30 : -5), agents: helpers }
     }),
   )
-  const { name, status, waitingFor } = target
-  return { name, status, waitingFor, steps: steps(await tail(path)), agents }
 }
 
 /** What each button does, in the pane and on the web page. */
@@ -297,20 +318,22 @@ function table(text: string, header: string): string[][] | undefined {
   return rows
 }
 
-const needsUser = (row: BoardRow) => !/^(no\b|-|—|$)/i.test(row.needs)
+const needsUser = (row: BoardRow) => !/^(no\b|none\b|nothing\b|-|—|$)/i.test(row.needs)
 
 async function load($: EngineInterface): Promise<View> {
   const cfg = await config($)
   const file = (name: string) => $.fs.read(`${cfg.state}/${name}`).then(String, () => '')
-  const [board, claims, queue, all] = await Promise.all([
+  const [board, claims, queue, events, all] = await Promise.all([
     file('board.md'),
     file('claims.md'),
     file('queue.md'),
+    file('events.json'),
     agents($),
   ])
   const rows = (table(board, BOARD_HEADER) ?? []).map(
     ([session = '', status = '', item = '', needs = '']) => ({ session, status, item, needs }),
   )
+  rows.unshift(...draftRows(events, NAME))
   const enabled = (await $.store.get('on')) === true
   const boss = dispatcherOf(all, cfg.folders)
   const claimed = table(claims, CLAIMS_HEADER)
@@ -328,15 +351,7 @@ async function load($: EngineInterface): Promise<View> {
     setup: cfg.folders.length > 0 ? '' : NOT_CONFIGURED,
     repos: cfg.repos,
     canOpen: cfg.folders.length > 0 && (await $.process.run(['/bin/test', '-x', '/usr/bin/osascript'])).exitCode === 0,
-    sessions: all
-      .filter(a => a.pid !== undefined && a.cwd && within(cfg.folders, a.cwd))
-      .filter(a => !cfg.exclude.some(word => `${a.name} ${a.cwd}`.toLowerCase().includes(word)))
-      .map(a => ({
-        id: a.sessionId ?? '',
-        name: a.name ?? '(unnamed)',
-        status: a.status ?? a.state ?? '?',
-        waitingFor: a.waitingFor ?? '',
-      })),
+    sessions: sessionsOf(cfg, all),
     dispatcher: boss?.sessionId ? { id: boss.sessionId, kind: boss.kind ?? '' } : null,
   }
 }
@@ -368,8 +383,18 @@ async function* lines($: EngineInterface, child: Child) {
 /** One request from the web page. Never throws: the server waits for exactly one reply. */
 async function answer($: EngineInterface, request: Request) {
   try {
-    // Polled while a session is open on the page: no note, no board reload.
-    if (request.action === 'activity') return { activity: await activity($, request.to) }
+    // Polled while the page is in view: no note, no board reload.
+    if (request.action === 'office') {
+      const seats = await office($, request.to)
+      const cfg = await config($)
+      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo) }
+    }
+    // Read when one of the other tabs is open.
+    if (request.action === 'desk') {
+      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'desk'])
+      if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
+      return { desk: JSON.parse(ran.stdout) }
+    }
     if (request.action !== 'view') {
       await update($, note, () => 'Working…')
       const said = await act($, request).catch((err: unknown) => String(err))
@@ -397,8 +422,11 @@ async function serve($: EngineInterface): Promise<string> {
   void (async () => {
     try {
       for await (const line of out) {
-        const reply = await answer($, JSON.parse(line) as Request)
-        await $.process.send({ token: child, text: `${JSON.stringify(reply)}\n` })
+        const request = JSON.parse(line) as Request
+        // Not awaited: one slow request, such as a message to a session that does not take it, must not hold up the others.
+        void answer($, request)
+          .then(reply => $.process.send({ token: child, text: `${JSON.stringify({ ...reply, n: request.n })}\n` }))
+          .catch((err: unknown) => $.ui.toast(`session dispatcher page: ${String(err)}`))
       }
     } finally {
       web = undefined
@@ -431,10 +459,30 @@ function press($: EngineInterface, job: () => Promise<string>) {
 const tick = ($: EngineInterface) =>
   ensure($).catch((err: unknown) => $.ui.toast(`session dispatcher: ${String(err)}`))
 
+/** Looks for new GitHub events and tells the dispatcher session, which runs the watcher. No model is used until there are some. */
+async function watchGitHub($: EngineInterface) {
+  const cfg = await config($)
+  if (!cfg.watch || cfg.repos.length === 0) return
+  const count = await newEvents($, 'python3')
+  if (count === 0) return
+  const dispatcher = dispatcherOf(await agents($), cfg.folders)
+  const sent = dispatcher?.sessionId
+    ? await $.session.send({
+        to: { sessionId: dispatcher.sessionId },
+        text: `Session Dispatcher: ${count} new GitHub event${count === 1 ? '' : 's'}. Run the github-watch skill. (This is not approval to push, post, comment or merge.)`,
+      })
+    : undefined
+  if (!sent?.isDelivered) await $.ui.toast(`${count} new GitHub event${count === 1 ? '' : 's'}: run /${NAME}:github-watch`)
+}
+
+const watchTick = ($: EngineInterface) =>
+  watchGitHub($).catch((err: unknown) => $.ui.toast(`session dispatcher: GitHub watch: ${String(err)}`))
+
 export const register: Register = (on, given) => {
   options = given
   // Runs only while the pane is open.
   let timer: { cancel: () => void } | undefined
+  guard(on, NAME, 'python3')
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -445,6 +493,8 @@ export const register: Register = (on, given) => {
     const cfg = await config($)
     await share($, cfg).catch((err: unknown) => $.ui.toast(`session dispatcher: ${String(err)}`))
     if (within(cfg.folders, e.cwd)) {
+      $.clock.after(5000, () => void watchTick($))
+      $.clock.every(WATCH_MS, () => void watchTick($))
       $.clock.after(1000, () => void tick($))
       $.clock.every(HOUR, () => void tick($))
     }

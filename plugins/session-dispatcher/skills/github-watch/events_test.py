@@ -1,0 +1,168 @@
+"""Run: python3 -I events_test.py. GitHub is faked; nothing leaves the machine."""
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import tempfile
+
+spec = importlib.util.spec_from_file_location('events', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'events.py'))
+ev = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ev)
+
+T = '2030-01-01T00:00:00Z'
+user = lambda name, kind='User': {'login': name, '__typename': kind}
+
+
+def thread(n, author, items=(), **more):
+    return {'number': n, 'title': f'title {n}', 'url': f'https://x/api/{n}', 'updatedAt': T, 'createdAt': '2020-01-01T00:00:00Z', 'body': '',
+            'repository': {'name': 'api', 'nameWithOwner': 'acme/api'}, 'author': user(author), 'assignees': {'nodes': []}, 'timelineItems': {'nodes': list(items)}, **more}
+
+
+def comment(id, who, body='', kind='User'):
+    return {'__typename': 'IssueComment', 'id': id, 'createdAt': T, 'url': f'u/{id}', 'body': body, 'author': user(who, kind)}
+
+
+def pull(n, author, head, state=None, reviewed=None):
+    return {**thread(n, author), 'headRefOid': head, 'commits': {'nodes': [{'commit': {'statusCheckRollup': state and {'state': state}}}]},
+            'reviews': {'nodes': [{'commit': {'oid': reviewed}}] if reviewed else []}}
+
+
+world = {'involves': [], 'review-requested': [], 'reviewed-by': [], 'author': []}
+
+
+def connect(_):
+    def ask(query, variables):
+        assert query.startswith('query'), 'only queries'
+        if 'headRefName' in query:
+            return {'repository': {'defaultBranchRef': {'name': 'main'}, 'issueOrPullRequest': {'headRefName': 'fix', 'isCrossRepository': variables['number'] == 3} if variables['number'] < 9 else {}}}
+        if 'number' in variables:
+            return {'repository': {'issueOrPullRequest': {'body': 'see src/a.ts, src/a.ts and https://x.y/b/c.html, not e.g.'} if variables['number'] == 2
+                                   else {'changedFiles': 31, 'files': {'nodes': [{'path': f'f{i}.py'} for i in range(30)]}}}}
+        kind = re.search(r'(?<!-)\b(involves|review-requested|reviewed-by|author):me', variables['q']).group(1)
+        # Two pages, so that paging is exercised.
+        nodes, half = world[kind], len(world[kind]) // 2
+        page = nodes[half:] if variables['after'] else nodes[:half]
+        return {'search': {'pageInfo': {'hasNextPage': not variables['after'], 'endCursor': 'c'}, 'nodes': page}}
+    return ask, 'me'
+
+
+with tempfile.TemporaryDirectory() as folder:
+    look = lambda **more: ev.scan(folder, connect=connect, **more)
+    json.dump({'repos': ['acme/api']}, open(f'{folder}/config.json', 'w'))
+    world['author'] = [pull(1, 'me', 'aaa', 'FAILURE')]
+    assert look() == {'new': 0, 'ping': False}, 'the first look is only a starting point'
+
+    world['involves'] = [
+        thread(2, 'ann', [comment('c1', 'ann', 'hi @me, why does this fail?'), comment('c2', 'ann', 'not for @me-too'), comment('c3', 'me', '@me'), comment('c4', 'ci', '@me', 'Bot')]),
+        thread(3, 'me', [comment('c5', 'bob', 'nit'), {'__typename': 'AssignedEvent', 'id': 'a1', 'createdAt': T, 'actor': user('bob'), 'assignee': {'login': 'me'}}]),
+        thread(4, 'ann', [comment('c6', 'bob', 'talk between others')]),
+        {**thread(11, 'ann', [comment('c8', 'bob', 'done?')]), 'assignees': {'nodes': [user('me')]}},
+        {**thread(8, 'ann'), 'createdAt': T.replace('2030', '2099'), 'body': 'cc @Me'},
+    ]
+    world['review-requested'] = [thread(5, 'ann', [{'__typename': 'ReviewRequestedEvent', 'id': 'r1', 'createdAt': T, 'actor': user('ann'), 'requestedReviewer': {'login': 'me'}}])]
+    world['reviewed-by'] = [pull(6, 'ann', 'new', reviewed='old'), pull(7, 'ann', 'same', reviewed='same')]
+    world['author'] = [pull(1, 'me', 'bbb', 'FAILURE'), pull(9, 'me', 'ccc', 'SUCCESS'), pull(10, 'me', 'ddd')]
+    assert look() == {'new': 8, 'ping': True}
+    assert look() == {'new': 8, 'ping': False}, 'the same events are not new again'
+    assert look(every=240) == {'new': 0, 'ping': False}, 'another session just looked'
+
+    world['author'][0]['headRefOid'] = 'eee'
+    assert look() == {'new': 8, 'ping': True}, 'a newer failure replaces the one nobody took'
+
+    open(f'{folder}/claims.md', 'w').write('| item | session | assigned | status |\n| :- | :- | :- | :- |\n| api#5 | s1 | 1 | open |\n| api#6 | s2 | 1 | done |\n')
+    first, second = ev.take(folder), ev.take(folder)
+    got = {one['thread']: one for one in first + second}
+    assert len(first) == 5 and len(got) == len(first + second) == 7, 'each thread is handed out once'
+    assert ev.take(folder) == []
+    assert {name: one['events'][0].get('agent', '') for name, one in got.items()} == {
+        'api#1': 'investigator', 'api#2': '', 'api#3': '', 'api#5': 'reviewer', 'api#6': 'reviewer', 'api#8': '', 'api#11': ''}
+    assert [one['kind'] for one in got['api#3']['events']] == ['comment', 'assigned'], 'one thread, one agent'
+    assert got['api#5'].get('claimed_by') == 's1' and 'claimed_by' not in got['api#6']
+    assert got['api#2']['events'][0]['mentioned'] and got['api#3']['mine']
+
+    ev.close(folder, 'api#2', 'draft', 'advisor')
+    world['involves'][0]['timelineItems']['nodes'].append(comment('c7', 'ann', 'also @me'))
+    assert look()['new'] == 1
+    assert [one['thread'] for one in ev.take(folder)] == ['api#2'], 'a new comment opens the thread again'
+    ev.close(folder, 'api#2', 'posted')
+    assert not ev.threads(ev.read(f'{folder}/events.json', {}), ('assigned', 'draft')).get('api#2')
+    look()
+    assert ev.take(folder) == [], 'closed stays closed'
+    assert [one['thread'] for one in ev.take(folder, 'api#6')] == ['api#6'], 'asked for by name, it comes again'
+
+    held = ev.fetch(folder, ['api#2', 'api#5'], connect)
+    assert held['api#2']['files'] == ['src/a.ts'] and held['api#2']['more'] == 0, 'an issue names its files'
+    assert len(held['api#5']['files']) == 30 and held['api#5']['more'] == 1, 'a pull request changes them'
+    assert set(ev.read(f'{folder}/events.json', {})['files']) == {'api#2', 'api#5'}
+    names = {'repos': ['acme/api', 'acme/acme-Web'], 'default': 'acme/api'}
+    assert [ev.named(names, item) for item in ('api#5 re-check', 'Web#3', '#7 conflict', 'other#1', 'no number')] == ['api#5', 'acme-Web#3', 'api#7', None, None]
+    assert ev.named({'repos': names['repos']}, '#7') is None, 'no repository named: no guess'
+
+    before = ev.read(f'{folder}/events.json', {})['since']
+
+    def fails(_):
+        raise RuntimeError('no network')
+    assert ev.scan(folder, connect=fails) == {'error': 'no network'}
+    assert ev.read(f'{folder}/events.json', {})['since'] == before, 'a failed look loses nothing'
+
+# The patcher's checkout, the record, the lessons and the doctor.
+with tempfile.TemporaryDirectory() as folder:
+    sh = lambda *args: subprocess.run(args, check=True, capture_output=True)
+    sh('git', 'init', '-qb', 'main', f'{folder}/acme/api')
+    sh('git', '-C', f'{folder}/acme/api', '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '--allow-empty', '-m', 'x')
+    sh('git', '-C', f'{folder}/acme/api', 'branch', 'fix')
+    sh('git', 'clone', '-q', f'{folder}/acme/api', f'{folder}/work/api')
+    json.dump({'repos': ['acme/api'], 'folders': [f'{folder}/work']}, open(f'{folder}/config.json', 'w'))
+    old = '2020-01-01T00:00:00Z'
+    event = lambda n, state, mine=True, **more: {'thread': f'api#{n}', 'kind': 'comment', 'agent': '', 'actor': 'ann', 'at': T, 'mine': mine, 'mentioned': False,
+                                                 'title': 't', 'url': 'u', 'text': '', 'state': state, 'changed': ev.stamp(ev.now()), **more}
+    json.dump({'since': T, 'scanned': old, 'pinged': '', 'failed': '', 'events': {
+        'a': event(1, 'assigned'), 'b': event(2, 'draft', mine=False), 'c': event(3, 'draft'), 'd': event(4, 'assigned', changed=old)}}, open(f'{folder}/events.json', 'w'))
+
+    def refused(call, *args, **more):
+        try:
+            call(*args, **more)
+        except SystemExit as err:
+            return str(err)
+    path = ev.worktree(folder, 'api#1', connect=connect)
+    assert os.path.isfile(f'{path}/.git') and ev.worktree(folder, 'api#1', connect=connect) == path, 'made once, then used again'
+    assert not ev.git(f'{folder}/work/api', 'status', '--porcelain')[1], 'the clone stays clean'
+    assert 'not yours' in refused(ev.worktree, folder, 'api#2', connect=connect)
+    assert 'fork' in refused(ev.worktree, folder, 'api#3', connect=connect)
+    assert 'nothing open' in refused(ev.worktree, folder, 'api#77', connect=connect)
+    os.symlink(folder, f'{path}/out')
+    assert ev.inside(folder, f'{path}/src/new.py')
+    for bad in (f'{path}/.git', f'{path}/.GIT/config', f'{path}/a/.claude/settings.json', f'{path}/../x', f'{path}/out/x', path, 'src/a.py', f'{path}-2/x', '/etc/hosts'):
+        assert not ev.inside(folder, bad), bad
+
+    os.makedirs(f'{path}/planted/objects')
+    assert ev.checkout(folder, path) and ev.checkout(folder, f'{folder}/work/api')
+    for bad in (f'{path}/planted', f'{folder}/acme/api', 'work/api', f'{folder}/work'):
+        assert not ev.checkout(folder, bad), bad
+
+    ill = ev.take(folder)
+    assert [(one['thread'], one['stuck_since']) for one in ill] == [('api#4', old)] and ev.take(folder) == [], 'the doctor sees a stuck thread once'
+    book = ev.read(f'{folder}/events.json', {})
+    book['events']['d']['changed'] = old
+    json.dump(book, open(f'{folder}/events.json', 'w'))
+    assert ev.take(folder) == [] and 'api#4: handed out' in ' '.join(ev.desk(folder)['trouble'])
+
+    os.makedirs(f'{folder}/drafts')
+    for agent in ('investigator', 'patcher'):
+        ev.close(folder, 'api#1', 'draft', agent, tokens=1000, seconds=90)
+        ev.write(ev.draft_path(folder, 'api#1', agent), agent)
+    seen = ev.desk(folder)
+    assert [(one['agent'], one['text']) for one in seen['drafts'] if one['thread'] == 'api#1'] == [('investigator', 'investigator'), ('patcher', 'patcher')], 'both drafts are kept'
+    assert seen['costs'][0] == {'agent': 'investigator', 'runs': 1, 'seconds': 90, 'tokens': 1000, 'total': 1000, 'first': None, 'last': None, 'asis': 0, 'ended': 0}
+    ev.close(folder, 'api#1', 'posted', changed=True)
+    assert ev.desk(folder)['costs'][1]['asis'] == 0 and ev.desk(folder)['costs'][1]['ended'] == 1
+
+    assert ev.lesson(folder, 'patcher', ' Name the\n test. ') == 1 and ev.kept(folder, 'patcher') == [], 'a proposed lesson is not used'
+    ev.lesson(folder, '1', verdict='keep')
+    assert ev.kept(folder, 'patcher') == ['Name the test.'] and ev.kept(folder, 'reviewer') == []
+    json.dump({**ev.read(f'{folder}/config.json', {}), 'claude': '/usr/bin/false'}, open(f'{folder}/config.json', 'w'))
+    assert 'api#3' not in ev.front(folder).split('## New')[0] and 'patcher: 1 runs' in ev.front(folder) and '## Sessions\nnone' in ev.front(folder)
+    ev.lesson(folder, '1', verdict='drop')
+    assert ev.kept(folder, 'patcher') == [] and refused(ev.lesson, folder, 'boss', 'x') and refused(ev.lesson, folder, 'all', 'x' * 201)
+print('events.py ok')

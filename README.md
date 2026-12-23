@@ -27,6 +27,8 @@ a project-scope install. Then configure it:
 | :- | :- |
 | Project folders | Only sessions inside these are listed or contacted. Required. |
 | GitHub repositories | `owner/name` list. Work is taken only from these. |
+| Watch GitHub | Look for new activity every 5 minutes. Off by default. |
+| GitHub user | Whose activity to watch. Empty: the active `gh` account. |
 | Excluded names | Sessions whose name or folder contains one are ignored. |
 | claude command | Path to `claude`, if not the default. |
 | Dispatcher permission mode | Mode of the background dispatcher. `default` by default: it waits for your approval. |
@@ -47,13 +49,69 @@ If you set `CLAUDE_CONFIG_DIR`, the second folder is `session-dispatcher` inside
     /session-dispatcher on     start the background dispatcher
     /session-dispatcher off    stop it
 
+The page is a small pixel office. Each project folder is a room and each session is a person: typing at a desk while it
+works, a raised hand when it waits on you, an hourglass while a command runs, in the lounge when idle. Subagents come by
+elevator, hand over their work and leave. Click a person, or a name in the list, to see what the session is doing and
+write to it. Drag to move, scroll to zoom.
+Press `?` on the page for keyboard shortcuts.
+
+## The office
+
+Each project folder is a room and each session a person at a desk. Free sessions go to the lounge and read, pick a book,
+have coffee or stretch until they get work; that is only drawn and costs nothing. The server room has one rack for each
+configured repository. When the GitHub watch hands out an item, or the dispatcher claims one while the page is open, the
+courier walks to that repository's rack, finds the files the pull request changes (or the paths an issue names), and
+brings them to whoever has the item. **Files handed out** lists them. Agents of the GitHub watch get the same list in
+their task.
+
+**Your sign-off** is the room where work that needs you queues at the desk; a click there opens **Approvals**. A project
+with more than six people gets a second room. The tabs above the office are for reading only:
+
+| Tab | Shows |
+| :- | :- |
+| Approvals | Drafts that wait for you, and threads that are stuck. It has no approve button: you say yes in the session |
+| Learning | What each agent learned, and lessons that wait for your OK |
+| Costs | Time and tokens per agent; from ten runs on, the first five against the last five |
+| Timeline | What happened to each thread |
+
+To add a pastime, add a line to `PASTIMES` in `page.html`, a place in `REST`, and its furniture.
+
+## GitHub watch (optional)
+
+    /session-dispatcher:github-watch         take new events now
+    /session-dispatcher:github-watch list    show what is open
+
+It finds what others did that concerns you in your configured repositories: mentions, assignments, review requests,
+comments and reviews on your work, new commits on pull requests you reviewed, and failed checks on your own. Each
+event is taken once and goes to one agent, on the model that fits the work:
+
+| Agent | Model | Gets |
+| :- | :- | :- |
+| `reviewer` | Sonnet | Review requests and new commits on pull requests by others |
+| `investigator` | Sonnet | Failed checks, bug reports, "why does this happen" |
+| `advisor` | Opus | Everything else that needs your decision or reply |
+| `patcher` | Sonnet | A proven cause in your own or an assigned pull request: it writes the fix |
+| `doctor` | Haiku | A thread that got no draft within an hour: it says what went wrong |
+
+You get a draft and a question: post, change or drop. The agents can only run read commands; a hook refuses the rest.
+The patcher can also edit files, only in its own worktree under `<your clone>/.worktrees/`. It does not run tests, commit
+or push.
+
+When you change or drop a draft, the agent may propose a lesson. It is used in later tasks only after you keep it.
+
+    /session-dispatcher:front-desk           ask what is going on and what waits for you
+
+Turn on **Watch GitHub** in the plugin options to look every 5 minutes while a session is open in a project folder.
+Looking costs no model tokens. New events wake your dispatcher (or show a notice if none runs), and that does. The first
+look only sets the starting point.
+
 ## VS Code extension (optional)
 
 After the plugin is installed, build and install the extension:
 
     cd vscode
-    npx @vscode/vsce package --allow-missing-repository
-    code --install-extension session-dispatcher-0.1.1.vsix
+    npx @vscode/vsce package
+    code --install-extension session-dispatcher-0.2.0.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 
@@ -66,7 +124,7 @@ If you name one of your own windows `Dispatcher` and run `/session-dispatcher:di
 ## Privacy and safety
 
 - The page is served on `127.0.0.1` only, with a random token in the link. Anyone who has the link can use it.
-- **Watch** reads local session transcripts. It hides thinking and tool output, but shows prompts and full commands,
+- While the page is in view it reads the local transcripts of the listed sessions every few seconds. It hides thinking and tool output, but shows prompts and full commands,
   including any secret typed inline in one.
 - Messages sent from the page are not approvals. Sessions are told to stop at a draft.
 - The dispatcher reads text from GitHub that others can write. In `default` mode it waits for your approval

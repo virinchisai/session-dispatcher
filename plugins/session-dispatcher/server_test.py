@@ -11,13 +11,16 @@ server = subprocess.Popen(
     ['/usr/bin/python3', '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server.py')],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
 )
-seen = []
+seen, slow = [], []
 
 
 def peer():
     for line in server.stdout:
         seen.append(json.loads(line))
-        server.stdin.write(json.dumps({'note': 'ok'}) + '\n')
+        if seen[-1].get('text') == 'slow':
+            slow.append(seen[-1]['n'])
+            continue
+        server.stdin.write(json.dumps({'note': 'ok', 'n': seen[-1]['n']}) + '\n')
         server.stdin.flush()
 
 
@@ -48,18 +51,30 @@ assert status('/off', token=secret, host='evil.example') == 403
 assert status('/', host='evil.example', post=False) == 403
 assert status('/rm', token=secret) == 404
 assert status('/off', token=secret, post=False) == 404
-assert seen == [{'action': 'view'}, {'action': 'off'}], seen
+bare = lambda: [{key: value for key, value in one.items() if key != 'n'} for one in seen]
+assert bare() == [{'action': 'view'}, {'action': 'off'}], seen
 
 message = {'to': 'a', 'text': 'two\nlines — ok'}
 assert status('/send', token=secret, body=json.dumps(message).encode()) == 200
-assert seen[-1] == {'action': 'send', **message}, seen[-1]
+assert bare()[-1] == {'action': 'send', **message}, seen[-1]
 for bad in (b'', b'not json', b'[]', b'{"to": "a"}', b'{"to": 1, "text": "x"}', b'{"to":"a","text":"' + b'x' * 9000 + b'"}'):
     assert status('/send', token=secret, body=bad) == 400, bad[:40]
 assert status('/send', body=json.dumps(message).encode()) == 403
 assert len(seen) == 3, seen
-assert status('/activity', token=secret, body=b'{"to": "a"}') == 200
-assert seen[-1] == {'action': 'activity', 'to': 'a'}, seen[-1]
-assert status('/activity', token=secret) == 400
+assert status('/office', token=secret, body=b'{"to": "a"}') == 200
+assert bare()[-1] == {'action': 'office', 'to': 'a'}, seen[-1]
+assert status('/office', token=secret) == 400
+
+held = []
+late = threading.Thread(target=lambda: held.append(status('/send', token=secret, body=b'{"to": "a", "text": "slow"}')))
+late.start()
+while not slow:
+    pass
+assert status('/view', token=secret) == 200 and held == [], 'a slow message does not hold up the page'
+server.stdin.write(json.dumps({'note': 'ok', 'n': slow[0]}) + '\n')
+server.stdin.flush()
+late.join(timeout=10)
+assert held == [200], held
 
 server.stdin.close()
 assert server.wait(timeout=10) == 0  # EOF ends it

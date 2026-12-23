@@ -1,14 +1,56 @@
 {
   "name": "session-dispatcher",
-  "version": "0.1.3",
+  "version": "0.4.0",
   "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing, on a local web page",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
-    "folders": { "type": "string", "title": "Project folders", "description": "Comma-separated folders. Only sessions inside them are listed or contacted.", "default": "" },
-    "repos": { "type": "string", "title": "GitHub repositories", "description": "Comma-separated owner/name. Work is taken only from these.", "default": "" },
-    "exclude": { "type": "string", "title": "Excluded names", "description": "Comma-separated text. Sessions whose name or folder contains one are ignored.", "default": "" },
-    "claudePath": { "type": "string", "title": "claude command", "description": "Empty: ~/.local/bin/claude, else claude on PATH.", "default": "" },
-    "permissionMode": { "type": "string", "title": "Dispatcher permission mode", "description": "Mode of the background dispatcher. default waits for your approval. auto runs unattended, so text it reads on GitHub could steer it.", "default": "default", "options": ["default", "auto", "acceptEdits"] }
+    "folders": {
+      "type": "string",
+      "title": "Project folders",
+      "description": "Comma-separated folders. Only sessions inside them are listed or contacted.",
+      "default": ""
+    },
+    "repos": {
+      "type": "string",
+      "title": "GitHub repositories",
+      "description": "Comma-separated owner/name. Work is taken only from these.",
+      "default": ""
+    },
+    "watch": {
+      "type": "boolean",
+      "title": "Watch GitHub",
+      "description": "Every 5 minutes, while a session is open in a project folder, look for new activity that concerns you. New events wake the dispatcher, which costs model tokens.",
+      "default": false
+    },
+    "githubUser": {
+      "type": "string",
+      "title": "GitHub user",
+      "description": "Whose mentions, reviews and pull requests to watch. Empty: the active gh account.",
+      "default": ""
+    },
+    "exclude": {
+      "type": "string",
+      "title": "Excluded names",
+      "description": "Comma-separated text. Sessions whose name or folder contains one are ignored.",
+      "default": ""
+    },
+    "claudePath": {
+      "type": "string",
+      "title": "claude command",
+      "description": "Empty: ~/.local/bin/claude, else claude on PATH.",
+      "default": ""
+    },
+    "permissionMode": {
+      "type": "string",
+      "title": "Dispatcher permission mode",
+      "description": "Mode of the background dispatcher. default waits for your approval. auto runs unattended, so text it reads on GitHub could steer it.",
+      "default": "default",
+      "options": [
+        "default",
+        "auto",
+        "acceptEdits"
+      ]
+    }
   }
 }

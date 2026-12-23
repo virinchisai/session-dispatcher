@@ -46,7 +46,7 @@ Use `queue.md` while it has items and its first line (when it was built) is unde
 
 Otherwise have one `general-purpose` subagent list, with `gh`, the user's open work in `repos`: fixes requested on their pull requests, review requests, replies they owe, assigned issues. Newest activity first. Save it to `queue.md`.
 
-Drop anything that belongs to someone else, is on hold, or is already claimed. Assign only work that needs no local build: reviews, reply drafts, investigation, a written proposal. Anything that needs code changes goes on the board for the user to decide. Never invent work.
+Drop anything that belongs to someone else, is on hold, or is already claimed. Also drop every thread that `python3 -I ${CLAUDE_SKILL_DIR}/../github-watch/events.py list` shows: `github-watch` has it. A message that there are new GitHub events means: run the `github-watch` skill, then carry on. Assign only work that needs no local build: reviews, reply drafts, investigation, a written proposal. Anything that needs code changes goes on the board for the user to decide. Never invent work.
 
 ### Open a session when none is free (macOS only)
 

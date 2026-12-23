@@ -8,7 +8,7 @@ const os = require('node:os')
 const path = require('node:path')
 
 const LINK = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/
-const INSTALL = 'Install the Claude Code plugin first: /plugin marketplace add <repository>, then /plugin install session-dispatcher@session-dispatcher.'
+const INSTALL = 'Install the Claude Code plugin first: /plugin marketplace add virinchisai/session-dispatcher, then /plugin install session-dispatcher@session-dispatcher.'
 
 let panel
 let child

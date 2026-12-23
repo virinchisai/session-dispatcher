@@ -1,15 +1,50 @@
 {
   "name": "session-dispatcher",
   "displayName": "Session Dispatcher for Claude Code",
-  "description": "See what each Claude Code session is doing and hand out work. Needs the session-dispatcher plugin.",
-  "version": "0.1.1",
-  "publisher": "local",
+  "description": "A live pixel office for your Claude Code sessions: see what each one is doing, what waits on you, and hand out work.",
+  "version": "0.2.0",
+  "publisher": "virinchisai",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#295fc4",
+    "theme": "dark"
+  },
+  "categories": [
+    "AI",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "sessions",
+    "agents",
+    "dashboard"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/virinchisai/session-dispatcher.git",
+    "directory": "vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/virinchisai/session-dispatcher/issues"
+  },
+  "homepage": "https://github.com/virinchisai/session-dispatcher#readme",
   "license": "MIT",
-  "engines": { "vscode": "^1.90.0" },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
   "main": "./extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
-    "commands": [{ "command": "sessionDispatcher.open", "title": "Session Dispatcher: Open" }],
+    "commands": [
+      {
+        "command": "sessionDispatcher.open",
+        "title": "Session Dispatcher: Open"
+      }
+    ],
     "configuration": {
       "title": "Session Dispatcher",
       "properties": {

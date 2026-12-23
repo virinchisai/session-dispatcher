@@ -1,0 +1,578 @@
+"""GitHub events that concern one user, each handed out once. No model is involved.
+
+scan [--every SECONDS] [--since ISO]   look for new events; prints {"new", "ping"} or {"error"}
+take [THREAD]                          hand out waiting threads (or this one again), one JSON line each
+files ITEM...                          look up the files of claimed items, for the office page
+draft THREAD AGENT [--tokens N] [--ms N]   save the draft given on stdin; prints its path
+done THREAD posted|dropped|relayed [--changed]   close the thread's events; --changed: the user edited the draft
+list                                   what is still open, one JSON line per thread
+worktree THREAD [BASE]                 a separate checkout for the patcher; prints its path
+inside PATH                            says yes if the patcher may write there
+checkout FOLDER                        says yes if it is a clone in the project folders
+lessons AGENT                          the lessons the user kept for this agent
+lesson AGENT                           propose the lesson given on stdin; prints its number
+lesson NUMBER keep|drop                what the user decided about it
+front                                  what the front desk answers from, as text
+desk                                   everything the page's tabs show, as one JSON object
+
+State is in <config dir>/<plugin name>/: config.json (repos, user, folders) is read, events.json and drafts/ are written.
+"""
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+
+PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FILES = '''query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){
+ ... on PullRequest{changedFiles files(first:30){nodes{path}}} ... on Issue{body}}}}'''
+PATH = re.compile(r'(?<![\w/.:-])(?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w{0,5}\b')
+OVERLAP = datetime.timedelta(minutes=15)  # GitHub's search index lags; ids keep an event from counting twice
+PING_AGAIN = datetime.timedelta(minutes=30)
+STUCK = datetime.timedelta(hours=1)
+AT_ONCE = 5
+KEPT = 300  # lines of the log
+LESSONS = 10  # an agent reads all of its lessons every time
+AGENTS = ('reviewer', 'investigator', 'advisor', 'patcher', 'doctor')
+# hooks/github.ts lets the agents run gh from these places only.
+GH_AT = ('/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh')
+HEAD_OF = '''query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){defaultBranchRef{name}
+ issueOrPullRequest(number:$number){... on PullRequest{headRefName isCrossRepository}}}}'''
+
+COMMENT = 'id createdAt body url author{login __typename}'
+THREAD = 'number title url updatedAt repository{nameWithOwner name} author{login} assignees(first:20){nodes{login}}'
+ITEMS = f'''... on IssueComment{{{COMMENT}}}
+ ... on AssignedEvent{{id createdAt actor{{login __typename}} assignee{{... on User{{login}}}}}}'''
+CHANGED = f'''__typename
+ ... on Issue{{{THREAD} body createdAt timelineItems(since:$since,last:50,itemTypes:[ISSUE_COMMENT,ASSIGNED_EVENT]){{nodes{{__typename {ITEMS}}}}}}}
+ ... on PullRequest{{{THREAD} body createdAt timelineItems(since:$since,last:50,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,ASSIGNED_EVENT,REVIEW_REQUESTED_EVENT]){{nodes{{__typename {ITEMS}
+  ... on PullRequestReview{{id createdAt:submittedAt state body url author{{login __typename}} comments(first:5){{nodes{{body}}}}}}
+  ... on ReviewRequestedEvent{{id createdAt actor{{login __typename}} requestedReviewer{{... on User{{login}}}}}}}}}}}}'''
+HEAD = f'''... on PullRequest{{{THREAD} headRefOid
+ commits(last:1){{nodes{{commit{{statusCheckRollup{{state}}}}}}}} reviews(last:1,author:$me){{nodes{{commit{{oid}}}}}}}}'''
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def stamp(when):
+    return when.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def when(text):
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+
+
+def state_dir():
+    with open(f'{PLUGIN}/.claude-plugin/plugin.json', encoding='utf-8') as file:
+        name = json.load(file)['name']
+    return os.environ.get('GITHUB_WATCH_STATE') or os.path.join(
+        os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'), name)
+
+
+def read(path, default):
+    try:
+        with open(path, encoding='utf-8') as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return default
+
+
+def write(path, text):
+    with open(path + '.new', 'w', encoding='utf-8') as file:
+        file.write(text)
+    os.replace(path + '.new', path)
+
+
+@contextlib.contextmanager
+def ledger(folder):
+    """events.json, held by one process at a time and written back whole."""
+    os.makedirs(folder, exist_ok=True)
+    with open(f'{folder}/events.lock', 'w', encoding='utf-8') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        book = read(f'{folder}/events.json', {'since': '', 'scanned': '', 'pinged': '', 'failed': '', 'events': {}})
+        yield book
+        write(f'{folder}/events.json', json.dumps(book, indent=1))
+
+
+def log(book, thread, what, **more):
+    """One line of what happened, for the timeline, the costs and the learning tab."""
+    book['log'] = [*book.get('log', []), {'at': stamp(now()), 'thread': thread, 'what': what, **more}][-KEPT:]
+
+
+def find_gh():
+    """Another tool can be called gh too: take the first that is GitHub's."""
+    for path in [*GH_AT, *(shutil.which('gh', path=place) for place in os.environ.get('PATH', '').split(os.pathsep))]:
+        if path and os.access(path, os.X_OK) and 'github.com/cli/cli' in subprocess.run([path, '--version'], capture_output=True, text=True).stdout:
+            return path
+    raise RuntimeError('GitHub CLI not found')
+
+
+def client(user):
+    """Returns ask(query, variables) and the login it asks as. Only ever sends queries."""
+    gh = find_gh()
+    env = dict(os.environ)
+
+    def run(*args, given=None):
+        ran = subprocess.run([gh, *args], input=given, capture_output=True, text=True, env=env, timeout=60)
+        if ran.returncode:
+            raise RuntimeError(ran.stderr.strip()[:300] or f'gh {args[0]} failed')
+        return ran.stdout
+
+    if user:
+        env['GH_TOKEN'] = run('auth', 'token', '--user', user).strip()
+
+    def ask(query, variables):
+        return json.loads(run('api', 'graphql', '--input', '-', given=json.dumps({'query': query, 'variables': variables})))['data']
+
+    return ask, user or ask('query{viewer{login}}', {})['viewer']['login']
+
+
+def search(ask, words, fields, **variables):
+    """Every match, over as many pages as it takes."""
+    declared = 'query($q:String!,$after:String' + ''.join(
+        f',${key}:{"DateTime!" if key == "since" else "String!"}' for key in variables) + ')'
+    after = None
+    while True:
+        page = ask(f'{declared}{{search(query:$q,type:ISSUE,first:50,after:$after){{pageInfo{{hasNextPage endCursor}} nodes{{{fields}}}}}}}',
+                   {'q': words, 'after': after, **variables})['search']
+        yield from page['nodes']
+        if not page['pageInfo']['hasNextPage']:
+            return
+        after = page['pageInfo']['endCursor']
+
+
+def look(ask, me, repos, since):
+    """Yields (key, event) for everything someone else did that concerns `me`."""
+    scope = ' '.join(f'repo:{repo}' for repo in repos)
+    named = re.compile(rf'(?<![\w-])@{re.escape(me)}(?![\w-])', re.I)
+
+    def event(thread, kind, actor, at, url='', text='', agent=''):
+        repo = thread['repository']['name']
+        return {
+            'thread': f"{repo}#{thread['number']}", 'kind': kind, 'agent': agent, 'actor': actor, 'at': at,
+            'mine': (thread['author'] or {}).get('login') == me, 'mentioned': bool(named.search(text)),
+            'title': thread['title'][:120], 'url': url or thread['url'], 'text': ' '.join(text.split())[:300],
+        }
+
+    seen = set()
+    for who in ('involves', 'review-requested'):
+        for thread in search(ask, f'{scope} {who}:{me} updated:>={since}', CHANGED, since=since):
+            if thread['url'] in seen:
+                continue
+            seen.add(thread['url'])
+            author = (thread['author'] or {}).get('login', 'ghost')
+            assigned = any(one['login'] == me for one in thread['assignees']['nodes'])
+            if thread['createdAt'] >= since and author != me and named.search(thread['body'] or ''):
+                yield thread['url'], event(thread, 'opened', author, thread['createdAt'], text=thread['body'])
+            for item in thread['timelineItems']['nodes']:
+                who_did = item.get('author') or item.get('actor') or {'login': 'ghost', '__typename': 'User'}
+                actor = who_did['login']
+                if actor == me or who_did['__typename'] == 'Bot' or not item.get('createdAt'):
+                    continue
+                kind = item['__typename']
+                if kind == 'AssignedEvent':
+                    if (item['assignee'] or {}).get('login') == me:
+                        yield item['id'], event(thread, 'assigned', actor, item['createdAt'])
+                elif kind == 'ReviewRequestedEvent':
+                    if (item['requestedReviewer'] or {}).get('login') == me:
+                        yield item['id'], event(thread, 'review requested', actor, item['createdAt'], agent='reviewer')
+                else:
+                    text = '\n'.join([item['body'], *(one['body'] for one in item.get('comments', {}).get('nodes', []))]).strip()
+                    found = event(thread, 'comment' if kind == 'IssueComment' else f"review {item['state'].lower()}", actor, item['createdAt'], item['url'], text)
+                    # Talk between others on a thread I once wrote in is not for me.
+                    if found['mine'] or assigned or found['mentioned']:
+                        yield item['id'], found
+    for thread in search(ask, f'{scope} is:pr is:open reviewed-by:{me} -author:{me} updated:>={since}', HEAD, me=me):
+        mine = thread['reviews']['nodes']
+        if mine and mine[0]['commit'] and mine[0]['commit']['oid'] != thread['headRefOid']:
+            yield f"{thread['url']} {thread['headRefOid']}", event(thread, 'new commits', (thread['author'] or {}).get('login', 'ghost'), thread['updatedAt'], agent='reviewer')
+    # A finished check does not count as an update, so every open pull request of mine is looked at.
+    for thread in search(ask, f'{scope} is:pr is:open author:{me}', HEAD, me=me):
+        rollup = thread['commits']['nodes'][0]['commit']['statusCheckRollup'] if thread['commits']['nodes'] else None
+        if rollup and rollup['state'] in ('FAILURE', 'ERROR'):
+            yield f"ci {thread['url']} {thread['headRefOid']}", event(thread, 'checks failed', 'CI', thread['updatedAt'], agent='investigator')
+
+
+def look_up(ask, repos, threads):
+    """{thread: {files, more}}: what a pull request changes, or the paths an issue names."""
+    found = {}
+    for thread in threads:
+        name, number = thread.split('#')
+        owner = next(repo for repo in repos if repo.split('/')[1] == name).split('/')[0]
+        item = (ask(FILES, {'owner': owner, 'name': name, 'number': int(number)})['repository'] or {}).get('issueOrPullRequest') or {}
+        if 'files' in item:
+            paths, total = [one['path'] for one in item['files']['nodes']], item['changedFiles']
+        else:
+            paths = list(dict.fromkeys(PATH.findall(item.get('body') or '')))
+            total = len(paths)
+        found[thread] = {'files': paths[:30], 'more': max(0, total - 30), 'at': stamp(now())}
+    return found
+
+
+def fetch(folder, threads, connect=client):
+    """Looks up the files and keeps them for the office page. Never stops the hand-out: no files is a smaller loss."""
+    config = read(f'{folder}/config.json', {})
+    try:
+        ask, _ = connect(config.get('user', ''))
+        found = look_up(ask, config['repos'], threads)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.TimeoutExpired):
+        return {}
+    with ledger(folder) as book:
+        kept = {**book.get('files', {}), **found}
+        # shortcut: the page only shows recent ones, so 50 are plenty.
+        book['files'] = dict(sorted(kept.items(), key=lambda one: one[1]['at'])[-50:])
+    return found
+
+
+def named(config, item):
+    """The thread a claim is about, or None: `api#12 (re-review)` is `api#12`, `Web#3` is `acme-Web#3`."""
+    match = re.search(r'([\w.-]*)\s*#(\d+)', item)
+    if not match:
+        return None
+    word = match[1].lower() or config.get('default', '').split('/')[-1].lower()
+    names = [repo.split('/')[1] for repo in config.get('repos', [])]
+    name = next((one for one in names if one.lower() == word), None) or next((one for one in names if word and one.lower().endswith('-' + word)), None)
+    return name and f'{name}#{match[2]}'
+
+
+def scan(folder, every=0, since='', connect=client):
+    began = now()
+    with ledger(folder) as book:
+        # Every open session has a timer: only the first one in each round looks.
+        if every and book['scanned'] and began - when(book['scanned']) < datetime.timedelta(seconds=every):
+            return {'new': 0, 'ping': False}
+        book['scanned'] = stamp(began)
+        config = read(f'{folder}/config.json', {})
+        first = not book['since'] and not since
+        since = since or book['since'] or stamp(began)
+        try:
+            if not config.get('repos'):
+                raise RuntimeError('no repositories configured')
+            ask, me = connect(config.get('user', ''))
+            found = list(look(ask, me, config['repos'], since))
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as err:
+            # `since` stays, so nothing is missed. Say it once an hour.
+            quiet = book['failed'] and began - when(book['failed']) < datetime.timedelta(hours=1)
+            if not quiet:
+                book['failed'] = stamp(began)
+            return {'new': 0, 'ping': False} if quiet and every else {'error': str(err)[:300]}
+        fresh = 0
+        for key, event in found:
+            if key in book['events']:
+                continue
+            for other in book['events'].values():
+                if other['state'] == 'new' and event['kind'] in ('new commits', 'checks failed') and (other['thread'], other['kind']) == (event['thread'], event['kind']):
+                    other['state'] = 'superseded'
+            # What was already red or pushed before the first look is not news.
+            book['events'][key] = {**event, 'state': 'old' if first else 'new', 'changed': stamp(began)}
+            fresh += not first
+            if not first:
+                log(book, event['thread'], 'found', note=f"{event['kind']} by {event['actor']}")
+        book['since'] = stamp(began - OVERLAP)
+        book['failed'] = ''
+        waiting = sum(one['state'] == 'new' for one in book['events'].values()) + len(stuck(book))
+        ping = bool(fresh or (waiting and (not book['pinged'] or began - when(book['pinged']) > PING_AGAIN)))
+        if ping:
+            book['pinged'] = stamp(began)
+        return {'new': waiting, 'ping': ping}
+
+
+def claimed(folder):
+    """Threads that a session already works on, from the dispatcher's claims.md: {(repo or '', number): session}."""
+    try:
+        with open(f'{folder}/claims.md', encoding='utf-8') as file:
+            rows = [[cell.strip() for cell in line.split('|')[1:-1]] for line in file if line.startswith('|')]
+    except FileNotFoundError:
+        return {}
+    return {(repo.lower(), number): row[1] for row in rows if len(row) == 4 and row[3] in ('open', 'draft ready')
+            for repo, number in re.findall(r'([\w.-]*)\s*#(\d+)', row[0])}
+
+
+def stuck(book):
+    """Threads handed out long ago that brought no draft. The doctor looks at each once."""
+    return {thread: events for thread, events in threads(book, ('assigned',)).items()
+            if now() - when(events[0]['changed']) > STUCK and not any(one.get('doctor') for one in events)}
+
+
+def threads(book, states):
+    grouped = {}
+    for event in book['events'].values():
+        if event['state'] in states:
+            grouped.setdefault(event['thread'], []).append(event)
+    return grouped
+
+
+def line(thread, events, **more):
+    keep = ('kind', 'agent', 'actor', 'at', 'url', 'mentioned', 'text')
+    return {'thread': thread, 'title': events[-1]['title'], 'mine': events[-1]['mine'], **more,
+            'events': [{key: one[key] for key in keep if one[key]} for one in sorted(events, key=lambda one: one['at'])]}
+
+
+def take(folder, only=''):
+    with ledger(folder) as book:
+        busy = threads(book, ('assigned',))
+        waiting = threads(book, ('new', 'assigned', 'draft') if only else ('new',))
+        taken = []
+        claims = claimed(folder)
+        ill = {} if only else {thread: events for thread, events in stuck(book).items() if thread not in waiting}
+        for thread, events in [*waiting.items(), *ill.items()]:
+            if (thread != only) if only else (thread in busy and now() - when(busy[thread][0]['changed']) < STUCK):
+                continue
+            if len(taken) == AT_ONCE:
+                break
+            since = events[0]['changed']
+            for event in events:
+                event.update(state='assigned', changed=stamp(now()), doctor=thread in ill)
+            repo, number = thread.lower().split('#')
+            holder = claims.get((repo, number)) or claims.get((repo.split('-')[-1], number)) or ''
+            taken.append(line(thread, events, **({'claimed_by': holder} if holder else {}), **({'stuck_since': since} if thread in ill else {})))
+            log(book, thread, 'stuck' if thread in ill else 'handed out')
+        return taken
+
+
+def close(folder, thread, state, agent='', **more):
+    with ledger(folder) as book:
+        events = threads(book, ('assigned', 'draft')).get(thread)
+        if not events:
+            raise SystemExit(f'nothing open on {thread}')
+        if state == 'draft':
+            more = {'seconds': int((now() - when(events[0]['changed'])).total_seconds()), **more}
+        log(book, thread, state, agent=agent or events[-1]['agent'], **more)
+        for event in events:
+            event.update(state=state, changed=stamp(now()), **({'agent': agent} if agent else {}))
+        if state == 'draft':
+            for event in events:
+                event['drafts'] = [*(one for one in event.get('drafts', []) if one != agent), agent]
+        else:
+            for event in events:
+                event.pop('drafts', None)
+
+
+def draft_path(folder, thread, agent):
+    """One file per agent: the patch does not replace the cause it was made from."""
+    return f"{folder}/drafts/{re.sub(r'[^A-Za-z0-9.-]', '-', f'{thread}-{agent}')}.md"
+
+
+def git(folder, *args, env=None):
+    # No hooks: a checkout must not run anything a branch brought along.
+    ran = subprocess.run(['git', '-C', folder, '-c', 'core.hooksPath=/dev/null', *args], capture_output=True, text=True, timeout=120, env=env)
+    return ran.returncode, (ran.stdout if ran.returncode == 0 else ran.stderr).strip()
+
+
+def checkout_of(folders, repo):
+    """The user's own clone of `repo`: one of the project folders, or a folder in one."""
+    for top in folders:
+        inner = sorted(one.path for one in os.scandir(top) if one.is_dir()) if os.path.isdir(top) else []
+        for folder in [top, *inner]:
+            if os.path.isdir(f'{folder}/.git') and re.search(rf'[:/]{re.escape(repo)}(\.git)?/?$', git(folder, 'config', 'remote.origin.url')[1], re.I):
+                return os.path.realpath(folder)
+    raise SystemExit(f'no clone of {repo} in the project folders')
+
+
+def worktree(folder, thread, base='', connect=client):
+    """A checkout of its own, on a new local branch. Only for the user's own work, and never pushed from here."""
+    config, book = read(f'{folder}/config.json', {}), read(f'{folder}/events.json', {'events': {}})
+    events = threads(book, ('assigned', 'draft')).get(thread)
+    if not events:
+        raise SystemExit(f'nothing open on {thread}')
+    if not (events[-1]['mine'] or any(one['kind'] == 'assigned' for one in events)):
+        raise SystemExit(f'{thread} is not yours to change')
+    if thread in book.get('work', {}) and os.path.isdir(book['work'][thread]):
+        return book['work'][thread]
+    name, number = thread.split('#')
+    repo = next(one for one in config['repos'] if one.split('/')[1] == name)
+    ask, _ = connect(config.get('user', ''))
+    found = ask(HEAD_OF, {'owner': repo.split('/')[0], 'name': name, 'number': int(number)})['repository']
+    item = found['issueOrPullRequest'] or {}
+    if item.get('isCrossRepository'):
+        raise SystemExit(f'{thread} comes from a fork')
+    branch = item.get('headRefName') or base or found['defaultBranchRef']['name']
+    if not re.fullmatch(r'[\w][\w./+-]*', branch) or '..' in branch:
+        raise SystemExit('odd branch name')
+    clone = checkout_of(config.get('folders', []), repo)
+    path = f"{clone}/.worktrees/watch-{name}-{number}"
+    env = dict(os.environ)
+    if config.get('user'):
+        env['GH_TOKEN'] = subprocess.run([find_gh(), 'auth', 'token', '--user', config['user']], capture_output=True, text=True).stdout.strip()
+    if git(clone, 'check-ignore', '-q', path)[0]:
+        with open(git(clone, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')[1], 'a', encoding='utf-8') as file:
+            file.write('\n/.worktrees/\n')
+    for step in (['-c', 'credential.helper=', '-c', f"credential.helper=!'{find_gh()}' auth git-credential",
+                  'fetch', '--no-tags', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}'],
+                 ['worktree', 'add', '--no-track', '-b', f'watch/{name}-{number}', path, f'refs/remotes/origin/{branch}']):
+        code, said = git(clone, *step, env=env)
+        if code:
+            raise SystemExit(said[-300:])
+    with ledger(folder) as book:
+        book['work'] = {**book.get('work', {}), thread: path}
+        log(book, thread, 'worktree', note=path)
+    return path
+
+
+def inside(folder, path):
+    """The patcher may write in its own checkouts, but not what git or Claude Code would act on."""
+    real = os.path.realpath(path)
+    for root in read(f'{folder}/events.json', {}).get('work', {}).values():
+        if os.path.isabs(path) and real.startswith(os.path.realpath(root) + os.sep):
+            parts = real[len(os.path.realpath(root)) + 1:].lower().split(os.sep)
+            return not {'.git', '.claude', '.mcp.json', '.vscode', '.envrc'} & set(parts)
+    return False
+
+
+def checkout(folder, path):
+    """A folder that a branch brings along never holds a `.git`, so git finds no settings of a stranger here."""
+    real = os.path.realpath(path)
+    tops = [os.path.realpath(top) for top in read(f'{folder}/config.json', {}).get('folders', [])]
+    return os.path.isabs(path) and os.path.exists(f'{real}/.git') and any(real == top or real.startswith(top + os.sep) for top in tops)
+
+
+def lesson(folder, who, text='', verdict=''):
+    """A lesson counts only after the user kept it: what an agent is told every time must not come from GitHub."""
+    with ledger(folder) as book:
+        lessons = book.setdefault('lessons', [])
+        if verdict:
+            one = next((one for one in lessons if one['id'] == int(who)), None)
+            if not one:
+                raise SystemExit(f'no lesson {who}')
+            if verdict == 'keep' and sum(other['agent'] == one['agent'] and other['state'] == 'keep' for other in lessons) >= LESSONS:
+                raise SystemExit(f"{one['agent']} has {LESSONS} lessons: drop one first")
+            one.update(state=verdict, at=stamp(now()))
+            return one['id']
+        text = ' '.join(text.split())
+        if who not in (*AGENTS, 'all') or not 0 < len(text) <= 200:
+            raise SystemExit('an agent name or all, and one lesson of at most 200 characters')
+        lessons.append({'id': max((one['id'] for one in lessons), default=0) + 1, 'agent': who, 'text': text, 'state': 'proposed', 'at': stamp(now())})
+        return lessons[-1]['id']
+
+
+def kept(folder, agent):
+    return [one['text'] for one in read(f'{folder}/events.json', {}).get('lessons', []) if one['state'] == 'keep' and one['agent'] in (agent, 'all')]
+
+
+def desk(folder):
+    book = read(f'{folder}/events.json', {'events': {}})
+    drafts, trouble = [], []
+    for thread, events in threads(book, ('draft',)).items():
+        for agent in events[-1].get('drafts', []):
+            try:
+                with open(draft_path(folder, thread, agent), encoding='utf-8') as file:
+                    drafts.append({'thread': thread, 'title': events[-1]['title'], 'url': events[-1]['url'], 'agent': agent, 'at': events[-1]['changed'], 'text': file.read(20000)})
+            except FileNotFoundError:
+                trouble.append(f'{thread}: the draft of {agent} is missing')
+    runs = [one for one in book.get('log', []) if one['what'] == 'draft']
+    ends = [one for one in book.get('log', []) if one['what'] in ('posted', 'dropped')]
+    costs = []
+    for agent in AGENTS:
+        mine, ended = [one for one in runs if one['agent'] == agent], [one for one in ends if one['agent'] == agent]
+        tokens = [one['tokens'] for one in mine if 'tokens' in one]
+        if mine:
+            half = lambda part: round(statistics.median(one['seconds'] for one in part))
+            costs.append({'agent': agent, 'runs': len(mine), 'seconds': half(mine), 'tokens': round(statistics.median(tokens)) if tokens else None, 'total': sum(tokens),
+                          'first': half(mine[:5]) if len(mine) >= 10 else None, 'last': half(mine[-5:]) if len(mine) >= 10 else None,
+                          'asis': sum(one['what'] == 'posted' and not one.get('changed') for one in ended), 'ended': len(ended)})
+        if len(tokens) > 5 and tokens[-1] > 3 * statistics.median(tokens[:-1]):
+            trouble.append(f"{agent} used {tokens[-1]:,} tokens on {mine[-1]['thread']}, more than three times its usual")
+    trouble += [f"{thread}: handed out {events[0]['changed']}, no draft yet" for thread, events in threads(book, ('assigned',)).items() if now() - when(events[0]['changed']) > STUCK]
+    if book.get('failed'):
+        trouble.append(f"The look at GitHub at {book['failed']} failed")
+    elif book.get('scanned') and now() - when(book['scanned']) > datetime.timedelta(minutes=15):
+        trouble.append(f"No look at GitHub since {book['scanned']}: no open session runs the watch")
+    return {'drafts': drafts, 'trouble': trouble, 'costs': costs, 'runs': runs[-20:][::-1], 'lessons': book.get('lessons', []),
+            'log': book.get('log', [])[-100:][::-1], 'scanned': book.get('scanned', '')}
+
+
+def front(folder):
+    """The office's records in short: sessions, board, drafts, trouble and the latest log lines."""
+    config, book, shown = read(f'{folder}/config.json', {}), read(f'{folder}/events.json', {'events': {}}), desk(folder)
+    try:
+        listed = json.loads(subprocess.run([config.get('claude') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude'), 'agents', '--json'],
+                                           capture_output=True, text=True, timeout=20).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        listed = []
+    ours = [one for one in listed if any(((one.get('cwd') or '') + os.sep).startswith(top + os.sep) for top in config.get('folders', []))
+            and not any(word in (one.get('name') or '').lower() or word in one['cwd'].lower() for word in config.get('exclude', []))]
+    board = ''
+    if os.path.exists(f'{folder}/board.md'):
+        with open(f'{folder}/board.md', encoding='utf-8') as file:
+            board = file.read(4000)
+    rows = lambda title, lines: f'## {title}\n' + ('\n'.join(lines) or 'none') + '\n'
+    return '\n'.join([
+        f'Now: {stamp(now())}. Last look at GitHub: {shown["scanned"] or "never"}.\n',
+        rows('Drafts that wait for the user', [f"{one['thread']} by {one['agent']} since {one['at']}: {one['title']}" for one in shown['drafts']]),
+        rows('New threads nobody has yet', [f"{thread}: {events[-1]['title']} ({', '.join(one['kind'] for one in events)})" for thread, events in threads(book, ('new',)).items()]),
+        rows('Threads an agent has now', [f"{thread} since {events[0]['changed']}" for thread, events in threads(book, ('assigned',)).items()]),
+        rows('Trouble', shown['trouble']),
+        rows('Sessions', [f"{one.get('name') or 'unnamed'} in {os.path.basename(one['cwd'])}: {one.get('status') or one.get('state') or '?'} {one.get('waitingFor') or ''}" for one in ours]),
+        rows('Lessons that wait for the user', [f"{one['id']} {one['agent']}: {one['text']}" for one in shown['lessons'] if one['state'] == 'proposed']),
+        rows('Cost by agent', [f"{one['agent']}: {one['runs']} runs, usually {one['seconds']} s, {one['total']} tokens in all" for one in shown['costs']]),
+        rows('Latest first', [' '.join(str(one[key]) for key in ('at', 'thread', 'what', 'agent', 'note') if one.get(key)) for one in shown['log'][:25]]),
+        rows('Board of the dispatcher', [board] if board else []),
+    ])
+
+
+def main(args):
+    folder = state_dir()
+    command, rest = (args[0] if args else ''), args[1:]
+    option = lambda name: rest[rest.index(name) + 1] if name in rest else ''
+    if command == 'scan':
+        print(json.dumps(scan(folder, int(option('--every') or 0), option('--since'))))
+    elif command == 'take' and len(rest) < 2:
+        taken = take(folder, *rest)
+        files = fetch(folder, [one['thread'] for one in taken]) if taken else {}
+        for one in taken:
+            held = files.get(one['thread'], {})
+            if 'stuck_since' in one:
+                one['transcripts'] = os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'), 'projects')
+            print(json.dumps({'gh': find_gh(), **one, 'files': held.get('files', []), 'more_files': held.get('more', 0)}, ensure_ascii=False))
+    elif command == 'files' and rest:
+        config = read(f'{folder}/config.json', {})
+        fetch(folder, list(dict.fromkeys(filter(None, (named(config, item) for item in rest)))))
+    elif command == 'draft' and len(rest) >= 2 and rest[1] in AGENTS:
+        text = sys.stdin.read().strip()
+        if not text:
+            raise SystemExit('empty draft')
+        spent = {**({'tokens': int(option('--tokens'))} if option('--tokens') else {}), **({'seconds': int(option('--ms')) // 1000} if option('--ms') else {})}
+        close(folder, rest[0], 'draft', rest[1], **spent)
+        os.makedirs(f'{folder}/drafts', exist_ok=True)
+        write(draft_path(folder, *rest[:2]), text + '\n')
+        print(draft_path(folder, *rest[:2]))
+    elif command == 'done' and rest[1:] in (['posted'], ['posted', '--changed'], ['dropped'], ['relayed']):
+        close(folder, *rest[:2], **({'changed': True} if '--changed' in rest else {}))
+    elif command == 'worktree' and len(rest) in (1, 2):
+        print(worktree(folder, *rest))
+    elif command == 'inside' and len(rest) == 1:
+        print('yes' if inside(folder, rest[0]) else 'no')
+    elif command == 'checkout' and len(rest) == 1:
+        print('yes' if checkout(folder, rest[0]) else 'no')
+    elif command == 'lessons' and len(rest) == 1:
+        print('\n'.join(kept(folder, rest[0])))
+    elif command == 'lesson' and len(rest) == 1:
+        print(lesson(folder, rest[0], sys.stdin.read()))
+    elif command == 'lesson' and len(rest) == 2 and rest[0].isdigit() and rest[1] in ('keep', 'drop'):
+        lesson(folder, rest[0], verdict=rest[1])
+    elif command == 'front':
+        print(front(folder))
+    elif command == 'desk':
+        print(json.dumps(desk(folder), ensure_ascii=False))
+    elif command == 'list':
+        account = {'gh': find_gh(), 'user': read(f'{folder}/config.json', {}).get('user', '')}
+        for thread, events in threads(read(f'{folder}/events.json', {'events': {}}), ('new', 'assigned', 'draft')).items():
+            states = {one['state'] for one in events}
+            state = next(one for one in ('assigned', 'new', 'draft') if one in states)
+            if state == 'assigned' and now() - when(events[0]['changed']) > STUCK:
+                state = 'stuck'
+            print(json.dumps({**account, 'thread': thread, 'state': state, 'agent': events[-1]['agent'], 'title': events[-1]['title'],
+                              **({'drafts': [draft_path(folder, thread, one) for one in events[-1].get('drafts', [])]} if 'draft' in states else {})}, ensure_ascii=False))
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

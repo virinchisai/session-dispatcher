@@ -1,0 +1,1642 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session Dispatcher</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fbfaf7, #1c1e2a);
+    --lift: light-dark(#ffffff, #282b3a);
+    --line: light-dark(#d8d5cc, #3c4054);
+    --ink: light-dark(#22232c, #eceaf2);
+    --soft: light-dark(#5e6070, #a9abbd);
+    --blue: light-dark(#2a5fc0, #8fb8ff);
+    --warn: light-dark(#a63c12, #ffa978);
+    --good: light-dark(#22703f, #7fd49b);
+    --pick: light-dark(#e4ecfb, #303a58);
+  }
+  * { box-sizing: border-box; min-width: 0 }
+  [hidden] { display: none !important }
+  html, body { height: 100%; margin: 0 }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 13.5px/1.45 system-ui, sans-serif; overflow: hidden }
+  h1, h2, h3, p, ul { margin: 0; padding: 0 }
+  h1 { font-size: 15px } h2 { font-size: 15px } h3, summary { font-size: 13px; font-weight: 600 }
+  ul { list-style: none }
+  a { color: var(--blue) }
+  button, input, select, textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--lift) }
+  button { padding: 4px 10px; cursor: pointer; white-space: nowrap }
+  button:hover:not(:disabled) { border-color: var(--blue) }
+  button:disabled { opacity: .5; cursor: default }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
+  .main { background: var(--blue); border-color: var(--blue); color: light-dark(#fff, #141826); font-weight: 600 }
+  .soft { color: var(--soft) }
+  .wrap { overflow-wrap: anywhere }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
+
+  header { position: relative; z-index: 3; padding: 9px 14px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center }
+  #counts { display: flex; flex-wrap: wrap; gap: 2px 14px; flex: 1 1 200px; color: var(--soft) }
+  #counts b { color: var(--ink); font-variant-numeric: tabular-nums }
+  #counts .hot, #counts .hot b { color: var(--warn) }
+  #buttons { display: flex; flex-wrap: wrap; gap: 6px }
+  #menu { display: none }
+  #tabs { flex-basis: 100%; display: flex; gap: 4px; overflow-x: auto }
+  #tabs button { border-color: transparent; background: none }
+  #tabs button[aria-selected=true] { background: var(--pick); border-color: var(--blue); font-weight: 600 }
+  #tabs b { color: var(--warn) }
+  #sheet { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 40px }
+  #sheet > * { max-width: 860px; margin: 0 auto 18px }
+  #sheet h2 { margin-bottom: 8px }
+  #sheet pre { max-height: 420px; overflow-y: auto; margin-top: 8px; padding: 9px 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.5 ui-monospace, monospace }
+  #sheet .scroll { overflow-x: auto }
+  #sheet table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  #sheet th, #sheet td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap }
+  #sheet th:first-child, #sheet td:first-child { text-align: left; padding-left: 0 }
+  #sheet th { color: var(--soft); font-weight: 500 }
+  #sheet .log { display: grid; grid-template-columns: 118px minmax(80px, 150px) 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+  #note { flex-basis: 100%; overflow-wrap: anywhere; white-space: pre-wrap }
+  #note:empty { display: none }
+  body.busy header::after { content: ''; position: absolute; left: 0; bottom: -1px; height: 2px; width: 30%; background: var(--blue); animation: slide 1.1s infinite ease-in-out }
+  @keyframes slide { to { left: 70% } }
+
+  #stage { flex: 1; min-height: 0; position: relative; background: #5d8a4c }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab }
+  .panel { position: absolute; background: var(--bg); border: 1px solid var(--line); border-radius: 10px }
+  #list { left: 10px; top: 10px; bottom: 10px; width: 280px; overflow-y: auto; padding: 10px }
+  #find { display: flex; gap: 6px; margin-bottom: 14px }
+  #filter { flex: 1; padding: 4px 9px }
+  #mine[aria-pressed=true] { background: var(--pick); border-color: var(--blue) }
+  section, #list details { margin-bottom: 16px }
+  section > h3, summary { margin-bottom: 6px }
+  summary { cursor: pointer }
+  .card { border: 1px solid var(--warn); border-radius: 8px; background: var(--lift); padding: 8px 10px; margin-bottom: 6px }
+  .card .item { font-weight: 600 }
+  .room { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding: 4px }
+  .room h4 { margin: 0; padding: 4px 6px; font-size: 13px; overflow-wrap: anywhere }
+  .pick { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; white-space: normal; border-color: transparent; background: none; padding: 5px 6px }
+  .pick:hover { background: var(--lift) }
+  .pick[aria-pressed=true] { background: var(--pick); border-color: var(--blue) }
+  .pick > span { flex: 1 }
+  .pick .soft { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px }
+  .ask .soft { color: var(--warn) }
+  .sub { padding: 2px 6px 4px 42px; font-size: 12.5px; overflow-wrap: anywhere }
+  .face { flex: none; width: 28px; height: 28px; border-radius: 6px; background: light-dark(#dfe5ee, #3a4058); image-rendering: pixelated }
+  .dot { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--soft) }
+  .live { background: var(--good) } .warn { background: var(--warn) } .good { background: var(--good) }
+  .line { padding: 6px 2px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
+
+  #feedbox { left: 300px; bottom: 10px; width: min(560px, calc(100% - 370px)); padding: 7px 12px }
+  body.open #feedbox { width: min(560px, calc(100% - 680px)) }
+  #feedbox summary { margin: 0 }
+  #feedbox ul { max-height: 132px; overflow-y: auto; margin-top: 4px }
+  #feedbox li { display: grid; grid-template-columns: 78px minmax(60px, 90px) 1fr; gap: 8px; padding: 2px 0; font-size: 12.5px }
+  #feedbox li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  #zoom { right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 4px; padding: 5px }
+  body.open #zoom { right: 370px }
+  #empty { left: 300px; right: 10px; top: 24px; margin: auto; width: fit-content; max-width: 380px; padding: 12px 16px; text-align: center }
+
+  #pane { right: 10px; top: 10px; bottom: 10px; width: 350px; display: none; flex-direction: column; overflow: hidden }
+  body.open #pane { display: flex }
+  #watchbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line) }
+  #watchbar > div { flex: 1; overflow-wrap: anywhere }
+  #watchbar .face { width: 42px; height: 42px }
+  #feed { flex: 1; min-height: 60px; overflow-y: auto; padding: 10px 12px }
+  #agents p { background: var(--lift); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; margin-bottom: 6px; overflow-wrap: anywhere }
+  #steps li { display: grid; grid-template-columns: 9px 1fr; gap: 9px; align-items: baseline; padding: 5px 0 }
+  #steps li.soft { display: block }
+  #steps .text { overflow-wrap: anywhere }
+  #steps .tool .text { font: 12px/1.5 ui-monospace, monospace; color: var(--soft) }
+  #steps .running .text { color: var(--ink); font-weight: 600 }
+  #steps .prompt .text { background: var(--pick); border-radius: 6px; padding: 4px 8px }
+  time { font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums }
+  #compose { border-top: 1px solid var(--line); padding: 9px 12px 12px; display: grid; gap: 7px }
+  #compose label { display: flex; gap: 8px; align-items: center }
+  #compose .acts { margin: 0 }
+  #to { flex: 1; padding: 4px 8px }
+  #text { width: 100%; padding: 7px 9px; resize: vertical; min-height: 62px }
+  #compose p { font-size: 12.5px; overflow-wrap: anywhere }
+  #said:empty { display: none }
+
+  dialog { width: min(440px, 90vw); border: 1px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); padding: 18px }
+  dialog::backdrop { background: #0007 }
+  dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 }
+  dialog dd { margin: 0 }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px }
+
+  @media (max-width: 899px) {
+    #menu { display: block }
+    #list { display: none; width: min(320px, calc(100% - 20px)); z-index: 2 }
+    body.listed #list { display: block }
+    #feedbox, body.open #feedbox { left: 10px; width: calc(100% - 70px) }
+    #empty { left: 10px }
+    #pane { left: 0; right: 0; bottom: 0; top: 32%; width: auto; border-radius: 12px 12px 0 0; z-index: 2 }
+    body.open #zoom { display: none }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+.paths { margin: 4px 0 0; padding: 0; list-style: none; font: 11.5px/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
+</style>
+<header id="top">
+  <h1 id="state">Loading...</h1>
+  <p id="counts"></p>
+  <div id="buttons"></div>
+  <button id="menu" type="button" aria-expanded="false" aria-controls="list">Rooms</button>
+  <nav id="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" id="tab-office" aria-controls="stage" aria-selected="true">Office</button>
+    <button type="button" role="tab" id="tab-approvals" aria-controls="sheet" aria-selected="false" tabindex="-1">Approvals</button>
+    <button type="button" role="tab" id="tab-learning" aria-controls="sheet" aria-selected="false" tabindex="-1">Learning</button>
+    <button type="button" role="tab" id="tab-costs" aria-controls="sheet" aria-selected="false" tabindex="-1">Costs</button>
+    <button type="button" role="tab" id="tab-timeline" aria-controls="sheet" aria-selected="false" tabindex="-1">Timeline</button>
+  </nav>
+  <p id="note" role="status"></p>
+</header>
+<section id="sheet" role="tabpanel" tabindex="0" hidden></section>
+<main id="stage">
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <p id="empty" class="panel" hidden>No sessions are open in your project folders. Open one and it arrives by elevator.</p>
+  <div id="list" class="panel">
+    <div id="find">
+      <input id="filter" type="search" placeholder="Filter" aria-label="Filter rooms, sessions, board and claims">
+      <button id="mine" type="button" aria-pressed="false">Needs me</button>
+      <button id="help" type="button" aria-label="Shortcuts" title="Shortcuts">?</button>
+    </div>
+    <section><h3>Needs you</h3><div id="asks"></div></section>
+    <section><h3>Rooms</h3><div id="sessions"></div></section>
+    <details><summary id="heading">Board</summary><div id="board"></div></details>
+    <details><summary id="claimed">Open claims</summary><div id="claims"></div></details>
+    <details><summary id="fetched">Files handed out</summary><div id="fetches"></div></details>
+    <p id="queue" class="soft wrap"></p>
+  </div>
+  <details id="feedbox" class="panel" open><summary>Activity</summary><ul id="log"></ul></details>
+  <div id="zoom" class="panel">
+    <button id="in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+    <button id="out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+    <button id="fit" type="button" aria-label="Show the whole office" title="Show the whole office">⛶</button>
+  </div>
+  <aside id="pane" class="panel" aria-label="Session">
+    <div id="watchbar">
+      <canvas id="face" class="face" width="14" height="14" aria-hidden="true"></canvas>
+      <div><h2 id="watching"></h2><p id="doing" class="soft"></p></div>
+      <button id="give" type="button">Give work</button>
+      <button id="close" type="button">Close</button>
+    </div>
+    <div id="feed"><div id="agents"></div><ul id="steps"></ul></div>
+    <form id="compose">
+      <label>To <select id="to" required></select></label>
+      <textarea id="text" rows="3" maxlength="2000" required aria-label="Message" placeholder="Write a message"></textarea>
+      <p id="said" role="status"></p>
+      <div class="acts"><button id="send" class="main">Send</button><button id="clear" type="button">Clear</button></div>
+      <p class="soft">Sent as a message. It is not approval to push, post or merge.</p>
+    </form>
+  </aside>
+</main>
+<dialog id="sure">
+  <p>Your Dispatcher window is already dispatching. Two dispatchers can assign the same item twice.</p>
+  <div class="acts"><button id="yes" type="button">Turn on anyway</button><button id="no" type="button">Cancel</button></div>
+</dialog>
+<dialog id="keys" aria-label="Shortcuts">
+  <h2>Shortcuts</h2>
+  <dl>
+    <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous session</dd>
+    <dt><kbd>Enter</kbd></dt><dd>Open the focused session</dd>
+    <dt><kbd>/</kbd></dt><dd>Filter</dd>
+    <dt><kbd>n</kbd></dt><dd>Needs me only</dd>
+    <dt><kbd>r</kbd></dt><dd>Refresh</dd>
+    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, zoom out, whole office</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close the session</dd>
+  </dl>
+  <form method="dialog"><button>Done</button></form>
+</dialog>
+<script>
+const token = location.hash.slice(1)
+const at = id => document.getElementById(id)
+const narrow = matchMedia('(max-width: 899px)')
+let view = null
+let office = null  // the latest look at every session, or null before the first one
+let busy = 0
+
+// DOM nodes and textContent only: board text can carry other people's PR titles.
+function el(tag, text, kind) {
+  const node = document.createElement(tag)
+  if (text !== undefined) node.textContent = text
+  if (kind) node.className = kind
+  return node
+}
+function group(kind, ...parts) {
+  const node = el('div', undefined, kind)
+  node.append(...parts)
+  return node
+}
+// The key finds the same button again after a redraw, so keyboard focus is not lost.
+function button(label, onclick, key = label) {
+  const node = el('button', label)
+  node.type = 'button'
+  node.onclick = onclick
+  node.dataset.key = key
+  return node
+}
+function redraw(paint) {
+  const focused = document.activeElement?.dataset.key
+  paint()
+  if (focused && document.activeElement === document.body) {
+    [...document.querySelectorAll('[data-key]')].find(node => node.dataset.key === focused)?.focus({ preventScroll: true })
+  }
+}
+// "api#12" picks the configured repo called api (or ending -api); a bare #12 needs exactly one repo.
+function repoFor(word) {
+  const repos = view.repos
+  const named = word && repos.find(repo => {
+    const name = repo.split('/').pop().toLowerCase()
+    return name === word.toLowerCase() || name.split('-').pop() === word.toLowerCase()
+  })
+  if (named) return { repo: named, named: true }
+  return { repo: repos.length === 1 ? repos[0] : undefined, named: false }
+}
+function linked(text) {
+  const node = el('span')
+  let last = 0
+  for (const found of text.matchAll(/(?:([\w.-]+)\s*)?#(\d+)/g)) {
+    const { repo, named } = repoFor(found[1])
+    if (!repo) continue
+    const start = named ? found.index : found.index + found[0].lastIndexOf('#')
+    const end = found.index + found[0].length
+    const link = el('a', text.slice(start, end))
+    link.href = `https://github.com/${repo}/issues/${found[2]}`
+    link.target = '_blank'
+    link.rel = 'noreferrer'
+    // Inside the VS Code panel a new tab is blocked: hand the link to the frame's owner.
+    if (window.parent !== window) {
+      link.onclick = event => {
+        event.preventDefault()
+        window.parent.postMessage({ open: link.href }, '*')
+      }
+    }
+    node.append(text.slice(last, start), link)
+    last = end
+  }
+  node.append(text.slice(last))
+  return node
+}
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    at('note').textContent = 'Copied.'
+  } catch {
+    at('note').textContent = 'Copy this: ' + text
+  }
+}
+
+// ---- What a session is up to ----
+const sessions = () => office ?? view?.sessions.map(one => ({ ...one, steps: [], agents: [] })) ?? []
+const running = one => one.steps.findLast(step => step.running)
+const age = step => (step?.time ? Math.max(0, (Date.now() - new Date(step.time)) / 1000) : 0)
+const span = secs => (secs < 60 ? `${Math.floor(secs)} s` : secs < 3600 ? `${Math.floor(secs / 60)} min` : `${Math.floor(secs / 3600)} h ${Math.floor(secs / 60) % 60} min`)
+/** ask: waits on you. wait: a command has run for a while. work, idle. */
+function moodOf(one) {
+  if (one.waitingFor || /^(waiting|blocked)/i.test(one.status)) return 'ask'
+  if (!/^(busy|working|running)/i.test(one.status)) return 'idle'
+  const now = running(one)
+  return now && /^Bash:/.test(now.text) && age(now) > 20 ? 'wait' : 'work'
+}
+function sayOf(one) {
+  const mood = moodOf(one)
+  if (mood === 'ask') return one.waitingFor || 'waiting for you'
+  if (mood === 'idle') return ''
+  const now = running(one) ?? one.steps.findLast(step => step.kind !== 'prompt')
+  if (!now) return one.status
+  return mood === 'wait' ? `${span(age(now))} · ${now.text.replace(/^Bash: /, '')}` : now.text
+}
+
+// "1 [388df4]" on the board is session "1".
+function sessionOf(ref) {
+  const name = ref.replace(/\s*\[.*\]$/, '')
+  const found = sessions().filter(one => one.name === name)
+  return found.length === 1 ? found[0].id : undefined
+}
+const targetFor = ref => sessionOf(ref) ?? view.dispatcher?.id  // unsure means the dispatcher
+
+function toDispatcher(label, text, key) {
+  const node = button(label, () => aim(view.dispatcher.id, text), key)
+  node.disabled = !view.dispatcher
+  return node
+}
+
+function filter() {
+  const word = at('filter').value.toLowerCase()
+  const mine = at('mine').getAttribute('aria-pressed') === 'true'
+  for (const line of document.querySelectorAll('[data-find]')) {
+    line.hidden = !line.dataset.find.toLowerCase().includes(word) || (mine && line.dataset.mine === 'false')
+  }
+  for (const room of at('sessions').querySelectorAll('.room')) room.hidden = !room.querySelector('[data-find]:not([hidden])')
+  for (const id of ['asks', 'sessions', 'board', 'claims', 'fetches']) {
+    const lines = [...at(id).querySelectorAll('[data-find]')]
+    at(id).querySelector('.none')?.remove()
+    if (lines.length && lines.every(line => line.hidden)) at(id).append(el('p', 'Hidden by the filter.', 'soft none'))
+    if (word && lines.some(line => !line.hidden) && at(id).parentNode.tagName === 'DETAILS') at(id).parentNode.open = true
+  }
+}
+const find = (node, text, mine) => {
+  node.dataset.find = text
+  if (mine !== undefined) node.dataset.mine = mine
+  return node
+}
+
+const item = one => { const node = linked(one.item); node.className = 'item wrap'; return node }
+
+function draw({ view: next, note, error }) {
+  if (error) {
+    at('note').textContent = error
+    for (const node of at('buttons').children) node.disabled = false
+    return
+  }
+  view = next
+  at('tab-approvals').replaceChildren('Approvals', ...(view.rows.some(one => one.mine) ? [' ', el('b', view.rows.filter(one => one.mine).length)] : []))
+  redraw(() => {
+    at('state').textContent = 'Background dispatcher ' + view.status
+    const press = action => () => call(action, true)
+    const turnOn = () => {
+      if (view.dispatcher?.kind === 'interactive') at('sure').showModal()
+      else call('on', true)
+    }
+    const toggle = view.status === 'off' ? button('Turn on', turnOn, 'power') : button('Turn off', press('off'), 'power')
+    if (view.status === 'off') toggle.className = 'main'
+    at('buttons').replaceChildren(
+      toggle,
+      ...(view.dispatcher ? [button('Run pass now', press('pass'))] : []),
+      ...(view.canOpen ? [button('New session', press('new'))] : []),
+      button('Refresh', press('view')),
+    )
+    at('note').textContent = view.setup || note
+
+    const words = one => `${one.session} ${one.status} ${one.item} ${one.needs}`
+    const asks = view.rows.filter(one => one.mine)
+    at('asks').replaceChildren(...asks.map(one => find(group('card',
+      item(one),
+      el('p', one.needs, 'wrap'),
+      el('p', `${one.session} · ${one.status}`, 'soft wrap'),
+      group('acts',
+        button('Answer', () => aim(targetFor(one.session), `About "${one.item}": `), 'answer ' + one.item),
+        button('Copy', () => copy(`Board item "${one.item}" (session ${one.session}; ${one.needs}): `), 'copy ' + one.item)),
+    ), words(one), true)))
+    if (!asks.length) at('asks').append(el('p', 'Nothing on the board needs you.', 'soft'))
+
+    const rest = view.rows.filter(one => !one.mine)
+    at('heading').textContent = view.heading
+    at('board').replaceChildren(...rest.map(one => find(group('line', item(one), el('p', `${one.session} · ${one.status}`, 'soft')), words(one), false)))
+    if (view.raw) at('board').append(el('pre', view.raw))
+    else if (!rest.length) at('board').append(el('p', 'Nothing else on the board.', 'soft'))
+
+    at('claimed').textContent = view.claimsRead ? `Open claims (${view.claims.length})` : 'Open claims'
+    at('claims').replaceChildren(...view.claims.map(one => find(group('line',
+      item(one),
+      el('p', `${one.session} · ${one.status}`, 'soft'),
+      group('acts',
+        toDispatcher('Reassign', `Reassign "${one.item}" (now with ${one.session}) to: `, 'reassign ' + one.item),
+        toDispatcher('Drop', `Drop the claim "${one.item}" (${one.session}).`, 'drop ' + one.item)),
+    ), `${one.item} ${one.session} ${one.status}`)))
+    if (!view.claimsRead) at('claims').append(el('p', 'claims.md did not parse', 'soft'))
+    at('queue').textContent = view.queue
+    at('give').disabled = !view.dispatcher
+    drawRooms()
+  })
+}
+
+/** The list repeats what the canvas shows, for the keyboard and for screen readers. */
+function drawRooms() {
+  const all = sessions()
+  const byRoom = Map.groupBy(all, one => one.cwd)
+  at('sessions').replaceChildren(...[...byRoom].map(([path, inside]) => {
+    const title = el('h4', path.split('/').pop())
+    title.title = path
+    // Whoever waits on you comes first; the rest keep their order.
+    inside.sort((a, b) => (moodOf(b) === 'ask') - (moodOf(a) === 'ask'))
+    return group('room', title, ...inside.flatMap(one => {
+      const mood = moodOf(one)
+      const node = button(undefined, () => aim(one.id), 'session ' + one.id)
+      const face = el('canvas', undefined, 'face')
+      face.width = face.height = 14
+      face.ariaHidden = 'true'
+      const text = el('span')
+      text.append(el('b', one.name), el('div', sayOf(one) || one.status, 'soft'))
+      node.classList.add('pick', mood)
+      node.append(portrait(face, one.id), text, el('i', undefined, `dot ${{ ask: 'warn', work: 'live', wait: 'live' }[mood] ?? ''}`))
+      node.setAttribute('aria-pressed', one.id === aimed)
+      return [
+        find(node, `${one.name} ${path} ${one.status} ${one.waitingFor} ${sayOf(one)}`, mood === 'ask'),
+        ...one.agents.map(sub => find(el('p', `${sub.name}: ${sub.last}`, 'sub soft'), `${sub.name} ${sub.last} ${one.name}`, false)),
+      ]
+    }))
+  }))
+  if (!all.length) at('sessions').append(el('p', 'No sessions are open.', 'soft'))
+
+  const asks = view?.rows.filter(one => one.mine).length ?? 0
+  const count = (n, what, hot) => { const node = el('span', undefined, hot && n ? 'hot' : ''); node.append(el('b', n), ' ' + what); return node }
+  at('counts').replaceChildren(
+    count(asks, 'for you', true),
+    count(all.filter(one => moodOf(one) === 'ask').length, 'waiting', true),
+    count(all.filter(one => ['work', 'wait'].includes(moodOf(one))).length, 'working'),
+    count(all.length, 'sessions'),
+    count(all.reduce((sum, one) => sum + one.agents.length, 0), 'subagents'),
+  )
+  fillTo()
+  filter()
+}
+
+/** What each new item's files are and who got them. */
+function drawFetches(jobs) {
+  const latest = [...jobs].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 10)
+  at('fetched').textContent = `Files handed out (${latest.length})`
+  at('fetches').replaceChildren(...latest.map(job => {
+    const paths = el('ul', undefined, 'paths')
+    paths.append(...job.files.map(path => el('li', path)), ...(job.more ? [el('li', `and ${job.more} more`)] : []))
+    return find(group('line', item({ item: `${job.thread} ${job.title}` }),
+      el('p', `${job.who || 'no agent now'} · ${new Date(job.at).toLocaleTimeString()}`, 'soft'),
+      job.files.length ? paths : el('p', 'Names no files.', 'soft')), `${job.thread} ${job.title} ${job.who} ${job.files.join(' ')}`)
+  }))
+  if (!latest.length) at('fetches').append(el('p', 'None yet. A new pull request or claim brings its files here.', 'soft'))
+}
+
+const seen = new Map()  // activity lines, by session, time and text
+function drawLog() {
+  for (const one of office) {
+    for (const step of one.steps) {
+      if (step.time) seen.set(`${one.id} ${step.time} ${step.text}`, { ...step, name: one.name })
+    }
+  }
+  const lines = [...seen].sort(([, a], [, b]) => (a.time < b.time ? 1 : -1))
+  for (const [key] of lines.splice(40)) seen.delete(key)
+  at('log').replaceChildren(...lines.map(([, one]) => {
+    const line = el('li')
+    line.append(el('time', new Date(one.time).toLocaleTimeString()), el('b', one.name), el('span', (one.kind === 'prompt' ? 'asked: ' : '') + one.text))
+    line.title = one.text
+    return line
+  }))
+}
+
+async function post(action, body) {
+  const res = await fetch('/' + action, {
+    method: 'POST',
+    headers: { 'X-Token': token },
+    body: body && JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return res.json()
+}
+const lost = err => `Not reachable (${err.message}). Keep the session open, or run /${COMMAND} again.`
+
+async function call(action, pressed, body) {
+  if (busy && !pressed) return  // only a poll is skipped; a click waits its turn
+  busy++
+  if (pressed) {
+    at('note').textContent = 'Working...'
+    document.body.classList.add('busy')
+    for (const node of at('buttons').children) node.disabled = true
+  }
+  try {
+    const data = await post(action, body)
+    draw(data)
+    return data
+  } catch (err) {
+    at('note').textContent = lost(err)
+    for (const node of at('buttons').children) node.disabled = false
+  } finally {
+    if (!--busy) document.body.classList.remove('busy')
+  }
+}
+
+// ---- The other tabs. They only show: approval is the user's own word in a session. ----
+let tab = 'office'
+const COMMAND = 'session-dispatcher'
+let book = null
+const clock = at => (at ? new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
+const part = (title, ...nodes) => group('', el('h2', title), ...nodes)
+const table = (heads, rows) => {
+  const node = el('table')
+  const row = (tag, cells) => { const line = el('tr'); line.append(...cells.map(cell => el(tag, cell))); return line }
+  node.append(row('th', heads), ...rows.map(cells => row('td', cells)))
+  return group('scroll', node)
+}
+const tokens = n => (n == null ? 'not known' : n.toLocaleString())
+const SHEETS = {
+  approvals() {
+    // A draft is on the board too: show it once, with its text.
+    const others = view?.rows.filter(one => one.mine && !book.drafts.some(draft => one.item.startsWith(draft.thread + ' '))) ?? []
+    return [
+      ...(book.trouble.length ? [part('Trouble', ...book.trouble.map(text => el('p', text, 'line')))] : []),
+      part(`Drafts (${book.drafts.length})`, ...book.drafts.map(one => group('card',
+        item({ item: `${one.thread} ${one.title}` }),
+        el('p', `${one.agent} · ${clock(one.at)}`, 'soft'),
+        el('pre', one.text),
+        group('acts', button('Copy the question', () => copy(`${one.thread}, draft by ${one.agent}: `), `ask ${one.thread} ${one.agent}`)))),
+      ...(book.drafts.length ? [el('p', `To answer, run /${COMMAND}:github-watch list in Claude Code and say post, change or drop. This page cannot approve.`, 'soft wrap')] : [el('p', 'No draft waits for you.', 'soft')])),
+      part(`Other questions (${others.length})`, ...others.map(one => group('card', item(one), el('p', one.needs, 'wrap'), el('p', `${one.session} · ${one.status}`, 'soft'),
+        group('acts', button('Answer', () => { choose('office'); aim(targetFor(one.session), `About "${one.item}": `) }, 'reply ' + one.item)))),
+      ...(others.length ? [] : [el('p', 'Nothing on the board needs you.', 'soft')])),
+    ]
+  },
+  learning() {
+    const shelf = (title, state, none) => {
+      const found = book.lessons.filter(one => one.state === state)
+      return part(`${title} (${found.length})`, ...found.map(one => group('line', el('p', one.text, 'wrap'), el('p', `${one.agent} · ${clock(one.at)} · number ${one.id}`, 'soft'))), ...(found.length ? [] : [el('p', none, 'soft')]))
+    }
+    return [
+      shelf('Waiting for your OK', 'proposed', 'None. A lesson is proposed when you change or drop a draft and say why.'),
+      shelf('In use', 'keep', 'None yet. Agents read these before each task.'),
+      shelf('Turned down', 'drop', 'None.'),
+    ]
+  },
+  costs: () => [
+    part('Each agent', book.costs.length ? table(['Agent', 'Runs', 'Usual time', 'Usual tokens', 'All tokens', 'Posted unchanged', 'First 5, last 5'], book.costs.map(one => [
+      one.agent, one.runs, span(one.seconds), tokens(one.tokens), tokens(one.total), one.ended ? `${one.asis} of ${one.ended}` : 'none closed',
+      one.first == null ? 'after 10 runs' : `${span(one.first)}, ${span(one.last)}`])) : el('p', 'No agent has finished a task yet.', 'soft')),
+    ...(book.runs.length ? [part('Latest runs', table(['Thread', 'Agent', 'When', 'Time', 'Tokens'], book.runs.map(one => [one.thread, one.agent, clock(one.at), span(one.seconds), tokens(one.tokens)])))] : []),
+  ],
+  timeline: () => [part('What happened', ...book.log.map(one => group('log', el('time', clock(one.at)), el('b', one.thread),
+    el('span', [one.what === 'draft' ? `draft by ${one.agent}` : one.what, one.changed && 'after your changes', one.what === 'draft' && span(one.seconds), one.note].filter(Boolean).join(' · ')))),
+  el('p', book.scanned ? `Last look at GitHub: ${clock(book.scanned)}` : 'The GitHub watch has not run yet.', 'soft'))],
+}
+function drawSheet() {
+  if (tab === 'office' || !book) return
+  const top = at('sheet').scrollTop
+  redraw(() => at('sheet').replaceChildren(...SHEETS[tab]()))
+  at('sheet').scrollTop = top
+}
+let desked = ''
+async function readDesk() {
+  if (tab === 'office') return
+  try {
+    const data = await post('desk')
+    if (data.error) throw new Error(data.error)
+    const now = JSON.stringify([tab, data.desk, view?.rows])
+    if (now === desked) return  // nothing new: keep any selected text
+    desked = now
+    book = data.desk
+    drawSheet()
+  } catch (err) {
+    at('note').textContent = lost(err)
+  }
+}
+function choose(name) {
+  tab = name
+  desked = ''
+  for (const node of at('tabs').children) {
+    const on = node.id === 'tab-' + name
+    node.setAttribute('aria-selected', on)
+    node.tabIndex = on ? 0 : -1
+  }
+  at('stage').hidden = name !== 'office'
+  at('sheet').hidden = name === 'office'
+  at('sheet').setAttribute('aria-labelledby', 'tab-' + name)
+  if (name === 'office') return
+  if (!book) at('sheet').replaceChildren(el('p', 'Loading...', 'soft'))
+  drawSheet()
+  readDesk()
+}
+
+let wake = () => {}
+let looked = ''
+let fetches = ''
+/** Looks at every session again and again, only while someone can see the page. */
+async function lookAround() {
+  let failed = false
+  for (;;) {
+    if (!document.hidden) {
+      const to = aimed ?? ''
+      try {
+        const data = await post('office', { to })
+        if (data.error) throw new Error(data.error)
+        if (failed) { failed = false; at('note').textContent = '' }
+        office = data.office
+        hire(data.jobs, data.racks)
+        const files = JSON.stringify(data.jobs)
+        if (files !== fetches) { fetches = files; redraw(() => drawFetches(data.jobs)) }
+        const now = JSON.stringify(office)
+        if (now !== looked || office.some(one => moodOf(one) === 'wait')) {
+          looked = now
+          redraw(drawRooms)
+          drawLog()
+        }
+        arrange()
+        if (to === (aimed ?? '')) show()
+        else continue  // another session was opened meanwhile: ask for its steps at once
+      } catch (err) {
+        failed = true
+        at('note').textContent = lost(err)
+      }
+    }
+    await new Promise(done => { wake = done; setTimeout(done, 4000) })
+  }
+}
+
+// ---- The open session. The pane always shows the one the message box writes to. ----
+let aimed  // undefined: none chosen
+let filled = ''  // text a button put in the box; untouched, it is not a draft
+const drafts = new Map()
+
+// The recipient list follows the sessions. A recipient that ended leaves it empty: never guess one.
+function fillTo() {
+  const names = sessions().map(one => [one.id, `${one.name} (${one.status})`])
+  const key = JSON.stringify(names)
+  if (at('to').dataset.names !== key) {
+    at('to').dataset.names = key
+    at('to').replaceChildren(...names.map(([id, name]) => {
+      const option = el('option', name)
+      option.value = id
+      return option
+    }))
+  }
+  at('to').value = aimed ?? ''
+}
+function stash() {
+  const text = at('text').value
+  drafts.set(aimed, text === filled ? '' : text)
+}
+function aim(id, text = '', keep = false) {
+  if (keep) drafts.delete(aimed)  // the text moves to the new recipient
+  else {
+    stash()
+    const draft = drafts.get(id) ?? ''
+    at('text').value = draft && text ? `${draft}\n${text}` : draft || text
+    filled = draft ? '' : text
+  }
+  aimed = id
+  at('said').textContent = ''
+  at('feed').scrollTop = 0
+  document.body.classList.add('open')
+  drawer(false)
+  fillTo()
+  mark()
+  show()
+  wake()
+  face(id)
+  if (id === undefined) at('to').focus()
+  else if (text) at('text').focus()
+  else if (narrow.matches) at('close').focus()
+}
+function mark() {
+  for (const node of at('sessions').querySelectorAll('.pick')) {
+    node.setAttribute('aria-pressed', node.dataset.key === 'session ' + aimed)
+  }
+}
+function shut() {
+  const last = aimed
+  stash()
+  at('text').value = filled = ''
+  aimed = undefined
+  document.body.classList.remove('open')
+  mark()
+  if (!cam.moved) fit()
+  ;(narrow.matches ? at('menu') : [...at('sessions').querySelectorAll('.pick')].find(node => node.dataset.key === 'session ' + last))?.focus()
+}
+/** On a narrow page the list is a drawer. */
+function drawer(open) {
+  document.body.classList.toggle('listed', open)
+  at('menu').setAttribute('aria-expanded', open)
+}
+
+let shown = ''
+function show() {
+  if (!document.body.classList.contains('open')) return
+  const one = sessions().find(other => other.id === aimed)
+  const now = JSON.stringify([aimed, one, one && sayOf(one)])
+  if (now === shown) return  // nothing new: keep the scroll position and any selected text
+  shown = now
+  at('face').hidden = !one
+  at('watching').textContent = one?.name ?? (aimed === undefined ? 'Choose who gets this' : 'This session has ended')
+  at('doing').textContent = !one ? '' : one.waitingFor ? 'waiting on ' + one.waitingFor : `${one.status} · ${one.cwd.split('/').pop()}`
+  if (one) portrait(at('face'), one.id)
+  at('agents').replaceChildren(...(one?.agents ?? []).map(sub => el('p', `Subagent "${sub.name}": ${sub.last}`)))
+  at('steps').replaceChildren(...(one?.steps ?? []).slice().reverse().map(step => {
+    const line = el('li', undefined, step.running ? 'tool running' : step.kind)
+    const who = step.kind === 'prompt' ? 'asked: ' : step.running ? 'running: ' : ''
+    const side = group('')
+    if (step.time) side.append(el('time', new Date(step.time).toLocaleTimeString() + (step.running ? ` · ${span(age(step))}` : '')))
+    side.append(group('text', who + step.text))
+    line.append(el('i', undefined, step.running ? 'dot live' : 'dot'), side)
+    return line
+  }))
+  if (one && !one.steps.length) at('steps').append(el('li', office ? 'Nothing written yet.' : 'Loading...', 'soft'))
+}
+
+// ---- The office: one room per project folder, one person per session. Drawn in code, no image files. ----
+const RW = 176, RH = 128, HALL = 44, DOOR = 88
+const LOBBY = ' lobby', LOUNGE = ' lounge', SERVERS = ' servers', SIGN = ' sign-off', COURIER = ' courier'  // a folder path never starts with a space
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+const scene = at('scene')
+const ctx = scene.getContext('2d')
+const rooms = new Map([[LOBBY, { name: 'Lobby', slot: 0 }], [LOUNGE, { name: 'Lounge', slot: 1 }], [SERVERS, { name: 'Server room', slot: 2 }], [SIGN, { name: 'Your sign-off', slot: 3 }]])
+const FIXED = rooms.size
+const people = new Map()
+const cam = { x: 0, y: 0, z: 2, moved: false }
+
+const hash = text => {
+  let sum = 2166136261
+  for (const char of text) sum = Math.imul(sum ^ char.codePointAt(0), 16777619)
+  return sum >>> 0
+}
+const from = (list, seed, step) => list[Math.floor(seed / step) % list.length]
+
+// Even slots lie above the hallway, odd ones below it.
+const place = slot => ({ x: (slot >> 1) * RW, y: slot % 2 ? RH + HALL : 0, top: slot % 2 === 0 })
+const columns = () => Math.max(...[...rooms.values()].map(room => room.slot >> 1)) + 1
+const tall = RH * 2 + HALL
+
+// Where people stand, inside a room. `lane` is the free strip they reach it from.
+// The order spreads the first few people out, so their names do not collide.
+const DESKS = [[48, 1], [88, 0], [128, 1], [48, 0], [128, 0], [88, 1]].map(([x, far]) => (
+  far ? { x, y: 71, dir: 'down', lane: 44, sit: true } : { x, y: 105, dir: 'up', lane: 116, sit: true }))
+const EXTRA = [36, 60, 84, 108, 132, 156].map(x => ({ x, y: 121, dir: 'up', lane: 116 }))
+// What free people do. A new pastime is a line here, a place in REST, and its furniture.
+const PASTIMES = {
+  read: { say: 'Reading', draw(p, up, time, skin) {
+    if (up) return void p('#b5472f', 5, -22, 5, 7)
+    p('#7b3f35', -6, -13, 12, 7)
+    p('#fffdf2', -5, -12, 5, 5)
+    p('#fffdf2', 1, -12, 4, 5)
+    if (time % 3600 < 300) p('#e6dfca', -1, -14, 3, 6)  // turns a page
+  } },
+  browse: { say: 'Looking for a book', draw(p, up, time, skin) {
+    const high = Math.floor(time / 1400) % 3
+    p(skin, 5, -25 + high * 3, 2, 8)
+    p('#3f8f86', 4, -28 + high * 3, 4, 4)
+  } },
+  coffee: { say: 'Coffee break', draw(p, up, time, skin) {
+    p('#ffffff', 5, -12, 4, 4)
+    if (!up) p('#fff9', 6 + Math.floor(time / 500) % 2, -16, 1, 3)
+  } },
+  stretch: { say: 'Stretching', draw(p, up, time, skin) {
+    const high = Math.floor(time / 900) % 2 ? 0 : 6
+    p(skin, -8, -20 - high, 2, 8)
+    p(skin, 6, -20 - high, 2, 8)
+  } },
+}
+const REST = [
+  ...[64, 88, 112].map((x, i) => ({ x, y: 68, dir: 'down', lane: 44, sit: true, does: i === 1 ? 'coffee' : 'read' })),
+  ...[64, 88, 112].map(x => ({ x, y: 106, dir: 'up', lane: 116, sit: true, does: 'read' })),
+  ...[17, 45, 117].map(x => ({ x, y: 42, dir: 'up', lane: 44, does: 'browse' })),
+  { x: 146, y: 42, dir: 'up', lane: 44, does: 'coffee' },
+  { x: 152, y: 92, dir: 'down', lane: 116, does: 'stretch' },
+]
+const LIFT = { x: 32, y: 40, dir: 'down', lane: 44 }
+const COUNTER = { x: 102, y: 65, dir: 'down', lane: 44 }  // where the courier waits, behind the lobby desk
+const QUEUE = [[88, 98], [112, 98], [136, 98], [136, 116], [112, 116], [88, 116], [64, 116]].map(([x, y]) => ({ x, y, dir: 'up', lane: 116 }))
+const spotsOf = key => (key === SIGN ? QUEUE : key === LOUNGE ? REST : key === LOBBY ? [LIFT] : [...DESKS, ...EXTRA])
+
+/** The way from a spot to the middle of the hallway, in world coordinates. */
+function wayOut({ key, spot }) {
+  const { x, y, top } = place(rooms.get(key).slot)
+  const lane = top ? 116 : 44
+  const steps = [[spot.x, spot.y], [spot.x, spot.lane]]
+  if (spot.lane !== lane) steps.push([14, spot.lane], [14, lane])
+  steps.push([DOOR, lane], [DOOR, top ? RH + HALL / 2 : -HALL / 2])
+  return steps.map(([a, b]) => [x + a, y + b])
+}
+function route(a, b) {
+  if (a.key !== b.key) return [...wayOut(a), ...wayOut(b).reverse()]
+  const { x, y } = place(rooms.get(a.key).slot)
+  const steps = [[a.spot.x, a.spot.lane]]
+  if (a.spot.lane !== b.spot.lane) steps.push([14, a.spot.lane], [14, b.spot.lane])
+  steps.push([b.spot.x, b.spot.lane], [b.spot.x, b.spot.y])
+  return steps.map(([c, d]) => [x + c, y + d])
+}
+function freeSpot(key, turn = 0) {
+  const spots = spotsOf(key)
+  const taken = new Set([...people.values()].filter(one => one.at.key === key).map(one => one.at.spot))
+  const free = spots.filter(spot => !taken.has(spot))
+  return free[turn % free.length] ?? spots.at(-1)
+}
+/** A place next to someone, to hand something over. */
+const beside = ({ key, spot }) => ({ key, spot: { ...spot, x: spot.x + 11, y: spot.dir === 'down' ? spot.lane : spot.y + 10, dir: 'left', sit: false } })
+function stand(one) {
+  const { x, y } = place(rooms.get(one.at.key).slot)
+  Object.assign(one, { x: x + one.at.spot.x, y: y + one.at.spot.y, dir: one.at.spot.dir, path: [], box: 0 })
+}
+function send(one, to, box = 0) {
+  one.path = route(one.at, to)
+  one.at = to
+  one.box = box
+  if (still.matches || document.hidden) stand(one)
+}
+
+let opened = false  // the first look finds everyone in place; later ones arrive by elevator
+/** Brings rooms and people in line with the latest look at the sessions. Someone walking is left to finish. */
+function arrange() {
+  if (!office) return
+  const now = Date.now()
+  const wanted = new Map()
+  for (const one of office) {
+    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined })
+    for (const sub of one.agents) {
+      wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id })
+    }
+  }
+  // Everything that waits for the user's yes stands in line at their desk. Shown by its item, not by its session.
+  for (const row of view?.rows.filter(one => one.mine) ?? []) {
+    wanted.set(`${SIGN} ${row.item}`, { name: row.item.split(' ')[0], room: SIGN, mood: 'work', say: `${row.session}: ${row.status}`, boss: undefined })
+  }
+  // A project with more people than desks opens another room. Whoever has a place keeps it.
+  const heads = new Map()
+  const fits = room => (heads.get(room) ?? 0) < DESKS.length
+  const seat = (want, room) => { want.room = room; heads.set(room, (heads.get(room) ?? 0) + 1) }
+  const rest = []
+  for (const [id, want] of wanted) {
+    const had = people.get(id)?.room
+    if (want.room === SIGN) continue
+    want.home = want.room
+    if (had && people.get(id).home === want.home && fits(had)) seat(want, had)
+    else rest.push(want)
+  }
+  for (const want of rest) {
+    let n = 1
+    while (!fits(n === 1 ? want.home : `${want.home} ·${n}`)) n++
+    seat(want, n === 1 ? want.home : `${want.home} ·${n}`)
+  }
+  for (const { room, home } of wanted.values()) {
+    if (rooms.has(room)) continue
+    const used = new Set([...rooms.values()].map(one => one.slot))
+    let slot = FIXED
+    while (used.has(slot)) slot++
+    rooms.set(room, { name: home.split('/').pop() + room.slice(home.length), slot })
+    base = null
+  }
+  for (const [id, want] of wanted) {
+    let one = people.get(id)
+    if (!one) {
+      one = { id, seed: hash(id), at: { key: LOBBY, spot: LIFT }, idle: opened ? now : 0 }
+      stand(one)
+      people.set(id, one)
+    }
+    const resting = want.mood === 'idle'
+    if (!resting) one.idle = 0
+    else one.idle ??= now
+    if (resting && !one.idle && opened) one.idle = now
+    Object.assign(one, want, { leaving: false })
+    if (one.path.length) continue
+    // A turn that has just ended is often followed by another: rest a moment before leaving the desk.
+    const goal = resting && now - one.idle > 8000 ? LOUNGE : want.room
+    // Nobody rests in one place forever.
+    const restless = goal === LOUNGE && opened && !still.matches && now - one.since > 40000 + one.seed % 30000
+    if ((one.at.key === goal && !restless) || (resting && one.at.key === LOUNGE && !restless)) continue
+    const to = { key: goal, spot: freeSpot(goal, goal === LOUNGE ? hash(id + now) : 0) }
+    one.since = now
+    if (opened) send(one, to)
+    else { one.at = to; stand(one) }
+  }
+  for (const [id, one] of people) {
+    if (wanted.has(id) || one.staff || one.path.length) continue
+    if (one.at.spot === LIFT) { people.delete(id); continue }
+    const boss = people.get(one.boss)
+    one.say = ''
+    one.mood = 'idle'
+    const lift = { key: LOBBY, spot: LIFT }
+    if (boss && !boss.path.length && !one.leaving && boss.at.key === one.at.key) {
+      // Work done: take it to whoever asked for it, then go.
+      send(one, beside(boss.at), 1)
+      one.leaving = true
+    } else send(one, lift)
+  }
+  // The last one out turns off the light; a while later the room is gone.
+  for (const [key, room] of rooms) {
+    if (room.slot < FIXED) continue
+    const lit = [...wanted.values()].some(one => one.room === key)
+    const inside = [...people.values()].some(one => one.at.key === key)
+    if (lit || inside) room.dark = 0
+    else room.dark ||= now
+    if (room.dark && now - room.dark > 20000) { rooms.delete(key); base = null }
+  }
+  opened = true
+  at('empty').hidden = office.length > 0
+  if (!base && !cam.moved) fit()
+}
+
+// ---- The courier: brings the files of a new item from the server room to whoever got it. ----
+let racks = []  // repository names, one rack each
+let trip
+const errands = []
+const known = new Map()
+people.set(COURIER, { id: COURIER, name: 'Files', seed: 5, staff: true, at: { key: LOBBY, spot: COUNTER }, mood: 'idle', say: '' })
+stand(people.get(COURIER))
+
+const rackGap = () => Math.min(44, 140 / racks.length)
+const rackX = i => Math.round(88 + (i - (racks.length - 1) / 2) * rackGap())
+const base1 = path => path.slice(path.lastIndexOf('/') + 1)
+const count = job => `${job.files.length + job.more} file${job.files.length + job.more === 1 ? '' : 's'}`
+
+/** Every look brings the same jobs again; only a new, recent one is an errand. */
+function hire(jobs, names) {
+  if (names.join() !== racks.join()) { racks = names; base = null }
+  for (const job of jobs) {
+    const old = known.get(job.thread + job.at)
+    if (old) { if (job.to) Object.assign(old, { to: job.to, who: job.who }); continue }
+    known.set(job.thread + job.at, job)
+    // shortcut: one courier, so a burst of items is brought one after another.
+    if (Date.now() - Date.parse(job.at) < 120000) errands.push(job)
+  }
+}
+function tell(text) {
+  const time = new Date().toISOString()
+  seen.set(`${COURIER} ${time} ${text}`, { time, kind: 'files', name: 'Files', text })
+  drawLog()
+}
+function errand() {
+  const one = people.get(COURIER)
+  if (one.path.length) return
+  const now = Date.now()
+  if (!trip) {
+    const job = errands.shift()
+    if (!job) {
+      Object.assign(one, { say: '', mood: 'idle' })
+      if (one.at.spot !== COUNTER) send(one, { key: LOBBY, spot: COUNTER })
+      return
+    }
+    trip = { job }
+    const rack = Math.max(0, racks.indexOf(job.thread.split('#')[0]))
+    Object.assign(one, { say: `Getting the files of ${job.thread}`, mood: 'work' })
+    send(one, { key: SERVERS, spot: { x: rackX(rack), y: 102, dir: 'up', lane: 116, rack } })
+    return
+  }
+  const { job } = trip
+  if (!trip.found) {
+    trip.until ??= now + 1600 + Math.min(job.files.length, 6) * 600
+    if (now < trip.until) {
+      if (job.files.length) one.say = `${job.thread.split('#')[0]}: ${base1(job.files[Math.floor(now / 600) % job.files.length])}`
+      return
+    }
+    trip.found = now
+    if (!job.files.length) {
+      tell(`${job.thread} names no files.`)
+      trip = undefined
+      return
+    }
+    one.box = 1
+    tell(`Found ${count(job)} of ${job.thread}.`)
+  }
+  const to = people.get(job.to)
+  if (!to) {
+    one.say = `${count(job)} for ${job.thread}, waiting for its agent`
+    if (now - trip.found > 180000) {
+      tell(`Nobody took ${job.thread}; files put back.`)
+      one.box = 0
+      trip = undefined
+    }
+    return
+  }
+  if (to.path.length) return
+  if (trip.met !== to.at) {
+    trip.met = to.at
+    one.say = `${count(job)} of ${job.thread} for ${to.name}`
+    send(one, beside(to.at), 1)
+    return
+  }
+  one.box = 0
+  to.got = { text: `Got ${count(job)} of ${job.thread}`, until: now + 8000 }
+  tell(`${job.thread} to ${to.name}: ${job.files.slice(0, 4).map(base1).join(', ')}${job.files.length + job.more > 4 ? ` and ${job.files.length + job.more - 4} more` : ''}`)
+  trip = undefined
+}
+
+function walk(one, seconds) {
+  let left = one.path.reduce((sum, [x, y], i, all) => {
+    const [a, b] = i ? all[i - 1] : [one.x, one.y]
+    return sum + Math.hypot(x - a, y - b)
+  }, 0)
+  left = Math.max(46, left / 5) * seconds  // a long way is walked faster
+  while (left > 0 && one.path.length) {
+    const [x, y] = one.path[0]
+    const far = Math.hypot(x - one.x, y - one.y)
+    if (far > 0.1) one.dir = Math.abs(x - one.x) > Math.abs(y - one.y) ? (x > one.x ? 'right' : 'left') : y > one.y ? 'down' : 'up'
+    if (far <= left) {
+      one.x = x
+      one.y = y
+      one.path.shift()
+    } else {
+      one.x += ((x - one.x) / far) * left
+      one.y += ((y - one.y) / far) * left
+    }
+    left -= far
+  }
+  if (!one.path.length) {
+    one.dir = one.at.spot.dir
+    arrange()
+  }
+}
+
+// ---- Drawing ----
+const box = (g, color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h) }
+
+const SKIN = ['#f6d3b3', '#e8b88f', '#c98d62', '#9a6240', '#6d432c']
+const HAIR = ['#2b2430', '#5a3a28', '#8c5a2f', '#d9a441', '#b5472f', '#7a7f92', '#3f5fa8']
+const SHIRT = ['#e2674a', '#3f8f86', '#5673c9', '#d19a2e', '#8a5fb5', '#4c9a57', '#c65b86', '#4f6272']
+
+/** One person with the feet at x, y. */
+function draw1(g, one, x, y, time) {
+  const seed = one.seed
+  const skin = from(SKIN, seed, 1), hair = from(HAIR, seed, 7), shirt = from(SHIRT, seed, 53), style = Math.floor(seed / 431) % 4
+  const dark = '#262433'
+  const walking = one.path.length > 0
+  const sitting = !walking && one.at.spot.sit
+  const beat = still.matches ? 0 : Math.floor(time / (walking ? 130 : 170)) % 2
+  const side = one.dir === 'left' || one.dir === 'right'
+  const flip = one.dir === 'left' ? -1 : 1
+  const bob = walking && beat ? 1 : 0
+  const p = (color, dx, dy, w, h) => box(g, color, flip < 0 ? x - dx - w : x + dx, y + dy - bob, w, h)
+
+  if (!sitting) {
+    box(g, '#0003', x - 6, y - 1, 12, 3)
+    box(g, dark, x - 4, y - 6, 3, walking && beat ? 5 : 6)
+    box(g, dark, x + 1, y - 6, 3, walking && !beat ? 5 : 6)
+  }
+  p(dark, -6, -16, 12, 11)
+  p(shirt, -5, -15, 10, 9)
+  if (one.boss && one.dir !== 'up') p('#f5f1e6', 1, -12, 3, 3)
+  const asking = one.mood === 'ask' && !walking
+  const typing = sitting && one.mood === 'work'
+  if (one.box) {
+    p('#7c5631', -4, -13, 9, 8)
+    p('#c99a5b', -3, -12, 7, 6)
+  } else if (one.dir !== 'up') {
+    p(skin, -6, -9 - (typing && beat ? 1 : 0), 2, 3)
+    if (!asking) p(skin, 4, -9 - (typing && !beat ? 1 : 0), 2, 3)
+  }
+  // head
+  p(dark, -6, -27, 12, 12)
+  p(skin, -5, -26, 10, 10)
+  if (one.dir === 'up') p(hair, -5, -26, 10, style === 1 ? 10 : 8)
+  else {
+    p(hair, -5, -26, 10, 3)
+    if (side) p(hair, -5, -24, 4, style === 1 ? 8 : 5)
+    else {
+      p(hair, -5, -24, 1, style === 1 ? 8 : 3)
+      p(hair, 4, -24, 1, style === 1 ? 8 : 3)
+      if (style === 2) p(hair, -5, -23, 5, 1)
+    }
+    const shut = !still.matches && (time + seed) % 4100 < 130
+    if (!shut) {
+      if (!side) p(dark, -3, -21, 2, 2)
+      p(dark, 2, -21, 2, 2)
+    }
+  }
+  if (style === 3) { p(dark, -4, -29, 8, 3); p(hair, -3, -28, 6, 3) }
+  if (asking) {
+    const wave = beat
+    p(dark, 5, -29 - wave, 4, 16)
+    p(shirt, 6, -21 - wave, 2, 7)
+    p(skin, 6, -28 - wave, 2, 7)
+  }
+  if (one.staff) {
+    p(dark, -6, -29, 12, 5)
+    p('#e0a526', -5, -28, 10, 3)
+    if (one.dir !== 'up') p('#e0a526', side ? 2 : -4, -25, side ? 6 : 8, 1)
+  }
+  if (one.mood === 'idle' && !walking && one.at.key === LOUNGE) PASTIMES[one.at.spot.does]?.draw(p, one.dir === 'up', still.matches ? 1000 : time + seed % 5000, skin)
+  if (one.got?.until > Date.now()) { p('#7c5631', -9, -8, 8, 6); p('#fffdf2', -8, -7, 6, 4) }
+}
+function portrait(node, id) {
+  const g = node.getContext('2d')
+  g.clearRect(0, 0, 14, 14)
+  draw1(g, { seed: hash(id), dir: 'down', path: [], at: { spot: { sit: true } }, mood: '' }, 7, 28, 1000)
+  return node
+}
+
+function plant(g, x, y) {
+  box(g, '#0002', x - 6, y - 1, 12, 2)
+  box(g, '#8b4f33', x - 4, y - 7, 8, 7)
+  box(g, '#b56b45', x - 4, y - 7, 8, 2)
+  box(g, '#2d6b41', x - 7, y - 16, 14, 9)
+  box(g, '#3f8c55', x - 5, y - 20, 10, 9)
+  box(g, '#63b071', x - 3, y - 19, 3, 3)
+  box(g, '#63b071', x + 2, y - 14, 3, 3)
+}
+function shelf(g, x, y, seed) {
+  box(g, '#5b3d2b', x, y - 28, 26, 28)
+  for (let row = 0; row < 3; row++) {
+    box(g, '#33231b', x + 2, y - 26 + row * 9, 22, 7)
+    for (let i = 0; i < 7; i++) {
+      const high = 4 + ((seed >> (i + row)) & 1) * 2
+      box(g, from(SHIRT, seed + i * 3 + row * 5, 1), x + 3 + i * 3, y - 19 + row * 9 - high, 2, high)
+    }
+  }
+}
+function chair(g, x, y) {
+  box(g, '#23283b', x - 7, y - 13, 14, 11)
+  box(g, '#3b4668', x - 6, y - 12, 12, 8)
+}
+function desk(g, x, y, lit, time, seed) {
+  // Two desks back to back: the upper one is used from above, the lower one from below.
+  box(g, '#0002', x - 19, y + 1, 38, 3)
+  box(g, '#5a3c28', x - 20, y - 31, 40, 32)
+  box(g, '#c08f5c', x - 19, y - 30, 38, 24)
+  box(g, '#d6a872', x - 19, y - 30, 38, 1)
+  box(g, '#a87848', x - 19, y - 18, 38, 1)
+  box(g, '#7c5637', x - 19, y - 6, 38, 6)
+  box(g, '#2a2d3c', x - 7, y - 30, 14, 7)  // laptop seen from behind
+  box(g, '#555b73', x - 1, y - 27, 2, 2)
+  box(g, '#1d2030', x - 9, y - 21, 18, 12)  // screen seen from the front
+  box(g, lit ? '#24435a' : '#2b2e3b', x - 8, y - 20, 16, 9)
+  if (lit) {
+    for (let i = 0; i < 4; i++) {
+      const wide = 3 + ((seed >> i) + (still.matches ? 0 : Math.floor(time / 400) + i)) % 10
+      box(g, ['#7fd49b', '#8fb8ff', '#ffd27a'][i % 3], x - 7, y - 19 + i * 2, wide, 1)
+    }
+  }
+  box(g, '#f3efe4', x + 11, y - 15, 5, 6)
+  box(g, '#e2674a', x - 16, y - 14, 3, 4)
+}
+function rack(g, x, y, wide, color, time, searched) {
+  const w = Math.min(26, wide - 3), l = x - Math.floor(w / 2)
+  box(g, '#0003', l - 1, y - 1, w + 2, 3)
+  box(g, '#1d2130', l, y - 46, w, 46)
+  box(g, '#343b52', l + 1, y - 45, w - 2, 2)
+  // servers above, file drawers below
+  for (let row = 0; row < 3; row++) {
+    box(g, '#2a3044', l + 2, y - 41 + row * 6, w - 4, 5)
+    for (let i = 0; i * 3 < w - 8; i++) {
+      const on = Math.floor(time / (searched ? 110 : 900) + i * 1.7 + row * 2.3) % 3
+      box(g, on ? (searched ? '#ffd27a' : '#63d69a') : '#46506b', l + 4 + i * 3, y - 39 + row * 6, 1, 1)
+    }
+  }
+  const open = searched ? Math.floor(time / 600) % 3 : -1
+  for (let row = 0; row < 3; row++) {
+    box(g, color, l + 2, y - 22 + row * 7, w - 4, 6)
+    box(g, '#0003', l + 2, y - 17 + row * 7, w - 4, 1)
+    box(g, '#fff', x - 2, y - 20 + row * 7, 4, 1)
+    if (row === open) { box(g, '#fffdf2', l + 3, y - 25 + row * 7, w - 6, 3); box(g, '#c9b98a', l + 5, y - 26 + row * 7, 4, 1) }
+  }
+}
+function sofa(g, x, y, front) {
+  box(g, '#0002', x - 13, y, 26, 2)
+  box(g, '#23405a', x - 13, y - 14, 26, 14)
+  box(g, '#3a6b8f', x - 12, front ? y - 13 : y - 9, 24, front ? 5 : 8)
+  if (front) box(g, '#4d86ad', x - 12, y - 7, 24, 6)
+}
+function tree(g, x, y, seed) {
+  box(g, '#0002', x - 9, y - 1, 18, 3)
+  box(g, '#5d3f2a', x - 2, y - 9, 4, 9)
+  const [a, b, c] = seed % 3 ? ['#2f6a3c', '#418a4c', '#64a85f'] : ['#27594a', '#34775c', '#549676']
+  box(g, a, x - 11, y - 24, 22, 15)
+  box(g, a, x - 8, y - 29, 16, 24)
+  box(g, b, x - 9, y - 25, 17, 11)
+  box(g, c, x - 6, y - 26, 6, 4)
+}
+
+// 0 at midday, 1 at night, by the clock on this machine.
+const gloom = () => {
+  const now = new Date()
+  const hour = now.getHours() + now.getMinutes() / 60
+  return Math.min(1, Math.max(0, Math.abs(hour - 13) - 5) / 2)
+}
+const PAD = 420
+let base = null  // everything that never moves, drawn once per layout
+let baseGloom = 0
+
+function drawRoom(g, key, room) {
+  const { x, y, top } = place(room.slot)
+  const seed = hash(key)
+  const [wall, trim] = key === LOBBY ? ['#e9dcc3', '#c7b18a'] : key === LOUNGE ? ['#d9c3d6', '#a988a8'] : key === SERVERS ? ['#53607f', '#3b4663'] : key === SIGN ? ['#b9cbb4', '#7f9a7c']
+    : from([['#cfe0dc', '#94b5ae'], ['#f0d3bd', '#cf9d7c'], ['#d3d6ee', '#9ea3cf'], ['#ece2b4', '#c2b26e'], ['#cfe3f0', '#90b4cc']], seed, 1)
+  const plank = key === LOBBY ? ['#e6e2da', '#d6d0c4'] : key === LOUNGE ? ['#a9744d', '#9b6844'] : key === SERVERS ? ['#c3c9d4', '#b3bac8'] : from([['#d8c5a4', '#cbb691'], ['#c9ccd2', '#bcc0c8'], ['#cfae86', '#c19f76']], seed, 11)
+  box(g, '#343748', x - 4, y - 4, RW + 8, RH + 8)
+  box(g, plank[0], x, y + 28, RW, RH - 28)
+  if (key === LOBBY || key === SERVERS) {
+    for (let i = 0; i < 11; i++) for (let j = 0; j < 7; j++) if ((i + j) % 2) box(g, plank[1], x + i * 16, y + 28 + j * 16, 16, Math.min(16, RH - 28 - j * 16))
+  } else {
+    for (let j = 0; j < 100; j += 8) {
+      box(g, plank[1], x, y + 28 + j, RW, 1)
+      for (let i = (j * 5) % 48; i < RW; i += 48) box(g, plank[1], x + i, y + 28 + j, 1, Math.min(8, 100 - j))
+    }
+  }
+  box(g, wall, x, y, RW, 28)
+  box(g, trim, x, y + 25, RW, 3)
+  box(g, '#0002', x, y + 28, RW, 3)
+  // windows, on the outer wall only
+  const sky = baseGloom > 0.6 ? ['#1d2850', '#2c3a6b'] : baseGloom > 0.15 ? ['#e58f63', '#f2bd85'] : ['#8ccbee', '#c6e8f8']
+  if (key === SERVERS) {
+    box(g, '#2a3044', x + 8, y + 5, 30, 14)  // cooling
+    for (let i = 0; i < 4; i++) box(g, '#7d89a8', x + 10, y + 7 + i * 3, 26, 1)
+    for (const mx of [66, 104, 142]) {
+      box(g, '#1d2130', x + mx, y + 3, 26, 17)
+      box(g, '#12303a', x + mx + 2, y + 5, 22, 13)
+      for (let i = 0; i < 5; i++) { const high = 2 + (seed >> (i + mx % 7)) % 8; box(g, '#63d69a', x + mx + 4 + i * 4, y + 17 - high, 2, high) }
+    }
+  } else if (top && key !== LOBBY) {
+    for (const wx of [40, 116]) {
+      box(g, '#f7f3ea', x + wx, y + 4, 24, 17)
+      box(g, sky[0], x + wx + 2, y + 6, 20, 13)
+      box(g, sky[1], x + wx + 2, y + 13, 20, 6)
+      box(g, '#f7f3ea', x + wx + 11, y + 6, 2, 13)
+    }
+  } else if (!top && key !== LOUNGE) {
+    box(g, '#4b4f63', x + 34, y + 5, 22, 15)
+    box(g, from(SHIRT, seed, 5), x + 36, y + 7, 18, 11)
+    box(g, '#fff8', x + 39, y + 9, 6, 4)
+  }
+  // the doorway
+  if (top) {
+    box(g, plank[0], x + DOOR - 12, y + RH, 24, 4)
+    box(g, '#6e7488', x + DOOR - 12, y + RH - 9, 24, 8)
+  } else {
+    box(g, '#bfb9ad', x + DOOR - 12, y - 4, 24, 32)
+    box(g, '#0002', x + DOOR - 12, y - 4, 2, 32)
+    box(g, '#6e7488', x + DOOR - 12, y + 30, 24, 8)
+  }
+  if (key === LOBBY) {
+    box(g, '#3c4156', x + 18, y + 1, 28, 29)
+    box(g, '#a9b0c2', x + 20, y + 4, 24, 26)
+    box(g, '#5c6379', x + 31, y + 4, 2, 26)
+    box(g, '#ffd27a', x + 29, y + 1, 6, 2)
+    box(g, '#b8543c', x + 60, y + 88, 64, 20)
+    box(g, '#d1745a', x + 63, y + 91, 58, 14)
+  } else if (key === LOUNGE) {
+    box(g, '#3e7a6b', x + 38, y + 50, 100, 60)
+    box(g, '#5a9c8a', x + 41, y + 53, 94, 54)
+    box(g, '#e8e3d6', x + 132, y + 10, 32, 20)
+    box(g, '#b9b2a2', x + 132, y + 22, 32, 8)
+    box(g, '#2a2d3c', x + 140, y + 4, 11, 13)
+    box(g, '#e2674a', x + 143, y + 7, 5, 2)
+    box(g, '#6f5a96', x + 142, y + 82, 22, 14)  // mat
+    box(g, '#8a74b3', x + 143, y + 83, 20, 12)
+  } else if (key === SERVERS) {
+    box(g, '#8d97ad', x + 14, y + 92, RW - 28, 3)  // cable duct
+  } else if (key === SIGN) {
+    box(g, '#7d3b45', x + 40, y + 48, 112, 74)
+    box(g, '#96505a', x + 43, y + 51, 106, 68)
+  } else {
+    box(g, '#0001', x + 24, y + 54, 128, 60)
+  }
+}
+function drawBase() {
+  baseGloom = gloom()
+  const wide = columns() * RW
+  base = document.createElement('canvas')
+  base.width = wide + PAD * 2
+  base.height = tall + PAD * 2
+  const g = base.getContext('2d')
+  box(g, '#5d8a4c', 0, 0, base.width, base.height)
+  g.translate(PAD, PAD)
+  for (let y = -PAD; y < tall + PAD; y += 16) {
+    for (let x = -PAD; x < wide + PAD; x += 16) {
+      const seed = hash(`${x},${y}`)
+      if (seed % 5 === 0) box(g, seed % 2 ? '#6b9a57' : '#517c43', x + (seed >> 4) % 13, y + (seed >> 8) % 13, 3, 2)
+      if (seed % 97 === 0) box(g, '#f2e6a0', x + 6, y + 6, 2, 2)
+    }
+  }
+  // street in front, path to the door of the hallway
+  box(g, '#c9bfae', -PAD, tall + 34, base.width, 12)
+  box(g, '#4a4d5c', -PAD, tall + 46, base.width, 40)
+  for (let x = -PAD; x < wide + PAD; x += 28) box(g, '#e8d9a0', x, tall + 65, 14, 2)
+  box(g, '#c9bfae', -PAD, tall + 86, base.width, 8)
+  box(g, '#c9bfae', -34, RH + 8, 34, HALL - 16)
+  box(g, '#c9bfae', -34, RH + 8, 14, RH + HALL + 30)
+  for (let y = -PAD + 20; y < tall + PAD; y += 44) {
+    for (let x = -PAD + 10; x < wide + PAD; x += 46) {
+      const seed = hash(`t${x},${y}`)
+      const tx = x + seed % 22, ty = y + (seed >> 6) % 20
+      const near = tx > -52 && tx < wide + 20 && ty > -14 && ty < tall + 44
+      const road = ty > tall + 30 && ty < tall + 124
+      if (seed % 3 && !near && !road) tree(g, tx, ty, seed)
+    }
+  }
+  box(g, '#343748', -4, RH, wide + 8, HALL)
+  box(g, '#d3cdc0', 0, RH + 4, wide, HALL - 8)
+  box(g, '#c5bead', 0, RH + 4, wide, 3)
+  for (let x = 0; x < wide; x += 22) box(g, '#c5bead', x, RH + 4, 1, HALL - 8)
+  box(g, '#7e4f63', 24, RH + HALL / 2 - 5, wide - 48, 10)
+  box(g, '#d3cdc0', -4, RH + 10, 4, HALL - 20)
+  // an empty lot is a garden
+  const used = new Set([...rooms.values()].map(one => one.slot))
+  for (let slot = 0; slot < columns() * 2; slot++) {
+    if (used.has(slot)) continue
+    const { x, y } = place(slot)
+    for (const [dx, dy] of [[30, 50], [84, 80], [140, 46], [48, 110], [128, 114]]) tree(g, x + dx, y + dy, slot + dx)
+  }
+  for (const [key, room] of rooms) drawRoom(g, key, room)
+}
+
+/** Furniture that people can be in front of or behind, sorted with them by `y`. */
+function furniture(key, room, time) {
+  const { x, y } = place(room.slot)
+  const seed = hash(key)
+  const put = (dy, paint) => ({ y: y + dy, paint: () => paint() })
+  if (key === LOBBY) return [
+    put(86, () => {
+      box(ctx, '#4f3626', x + 72, y + 62, 60, 24)
+      box(ctx, '#c08f5c', x + 73, y + 63, 58, 13)
+      box(ctx, '#7c5637', x + 73, y + 76, 58, 9)
+      box(ctx, '#2a2d3c', x + 95, y + 58, 14, 9)
+    }),
+    put(38, () => plant(ctx, x + 62, y + 38)), put(38, () => plant(ctx, x + 162, y + 38)), put(122, () => plant(ctx, x + 162, y + 122)),
+  ]
+  if (key === LOUNGE) return [
+    ...[64, 88, 112].flatMap(dx => [put(67, () => sofa(ctx, x + dx, y + 70, true)), put(107, () => sofa(ctx, x + dx, y + 108, false))]),
+    put(88, () => { box(ctx, '#5a3c28', x + 70, y + 76, 36, 12); box(ctx, '#d6a872', x + 71, y + 77, 34, 8); box(ctx, '#fff', x + 80, y + 79, 4, 3) }),
+    ...[4, 32, 104].map((dx, i) => put(36, () => shelf(ctx, x + dx, y + 36, 77 + i * 911))),
+    put(100, () => { box(ctx, '#3c4156', x + 33, y + 98, 8, 2); box(ctx, '#3c4156', x + 36, y + 72, 2, 26); box(ctx, '#f6cf6d', x + 32, y + 66, 10, 7) }),
+    put(122, () => plant(ctx, x + 164, y + 122)),
+  ]
+  if (key === SERVERS) {
+    const courier = people.get(COURIER)
+    const searched = trip && !trip.found && !courier.path.length ? courier.at.spot.rack : -1
+    return racks.map((_, i) => put(92, () => rack(ctx, x + rackX(i), y + 92, rackGap(), SHIRT[i % SHIRT.length], still.matches ? 0 : time, i === searched)))
+  }
+  if (key === SIGN) return [
+    put(60, () => { box(ctx, '#2a2d3c', x + 78, y + 34, 20, 26); box(ctx, '#454a61', x + 80, y + 36, 16, 20) }),  // your chair
+    put(80, () => {
+      box(ctx, '#4a2f1e', x + 46, y + 56, 84, 24)
+      box(ctx, '#a8703f', x + 47, y + 57, 82, 13)
+      box(ctx, '#6b4429', x + 47, y + 70, 82, 9)
+      box(ctx, '#fffdf2', x + 56, y + 59, 12, 8)
+      box(ctx, '#c8463c', x + 104, y + 57, 5, 5)  // the stamp
+      box(ctx, '#7b3f35', x + 102, y + 62, 9, 3)
+    }),
+    put(36, () => shelf(ctx, x + 6, y + 36, seed)), put(122, () => plant(ctx, x + 12, y + 122)), put(64, () => plant(ctx, x + 165, y + 64)),
+  ]
+  const taken = new Set([...people.values()].filter(one => !one.path.length && one.at.key === key && one.mood !== 'idle').map(one => one.at.spot))
+  return [
+    ...DESKS.map(spot => (spot.dir === 'down'
+      ? put(spot.y - 1, () => chair(ctx, x + spot.x, y + spot.y - 2))
+      : put(spot.y + 1, () => chair(ctx, x + spot.x, y + spot.y + 3)))),
+    ...DESKS.filter(spot => spot.dir === 'up').map(spot => put(94, () => desk(ctx, x + spot.x, y + 94, taken.has(spot), time, seed + spot.x))),
+    put(36, () => shelf(ctx, x + 148, y + 36, seed)), put(64, () => plant(ctx, x + 165, y + 64)),
+    ...(seed % 2 ? [put(100, () => plant(ctx, x + 165, y + 100))] : []),
+  ]
+}
+
+const cut = (text, wide) => {
+  if (ctx.measureText(text).width <= wide) return text
+  let end = text.length
+  while (end > 1 && ctx.measureText(text.slice(0, end) + '…').width > wide) end = Math.min(end - 1, Math.floor(end * 0.9))
+  return text.slice(0, end) + '…'
+}
+function pill(text, x, y, { back, ink, wide = 90, bold }) {
+  ctx.font = `${bold ? 600 : 500} 11.5px system-ui, sans-serif`
+  const shownText = cut(text, wide)
+  const w = ctx.measureText(shownText).width + 12
+  ctx.fillStyle = back
+  ctx.beginPath()
+  ctx.roundRect(x - w / 2, y - 9, w, 18, 5)
+  ctx.fill()
+  ctx.fillStyle = ink
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(shownText, x, y + 0.5)
+}
+function hourglass(x, y, time) {
+  const low = still.matches ? 2 : Math.floor(time / 500) % 4
+  box(ctx, '#262433', x - 5, y - 13, 10, 13)
+  box(ctx, '#e8d9b0', x - 4, y - 12, 8, 1)
+  box(ctx, '#e8d9b0', x - 4, y - 2, 8, 1)
+  box(ctx, '#9fd3e6', x - 3, y - 11, 6, 4)
+  box(ctx, '#9fd3e6', x - 3, y - 6, 6, 4)
+  box(ctx, '#ffc65c', x - 3, y - 11 + low, 6, 4 - low)
+  box(ctx, '#ffc65c', x - 3, y - 2 - low, 6, low)
+}
+
+let hover
+function paint(time) {
+  const scale = devicePixelRatio || 1
+  const w = scene.clientWidth, h = scene.clientHeight
+  if (!w || !h) return
+  if (scene.width !== Math.round(w * scale) || scene.height !== Math.round(h * scale)) {
+    scene.width = Math.round(w * scale)
+    scene.height = Math.round(h * scale)
+  }
+  if (!base || Math.abs(gloom() - baseGloom) > 0.1) drawBase()
+  const world = () => ctx.setTransform(scale * cam.z, 0, 0, scale * cam.z, Math.round(-cam.x * cam.z * scale), Math.round(-cam.y * cam.z * scale))
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  box(ctx, '#5d8a4c', 0, 0, scene.width, scene.height)
+  world()
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(base, -PAD, -PAD)
+  const things = [...rooms].flatMap(([key, room]) => furniture(key, room, time))
+  for (const one of people.values()) things.push({ y: one.y, paint: () => draw1(ctx, one, Math.round(one.x), Math.round(one.y), time) })
+  things.sort((a, b) => a.y - b.y)
+  for (const thing of things) thing.paint()
+  // Night falls outside; rooms in use and the hallway stay lit.
+  const wide = columns() * RW
+  if (baseGloom > 0) {
+    ctx.fillStyle = `rgba(16, 20, 56, ${0.55 * baseGloom})`
+    ctx.beginPath()
+    ctx.rect(cam.x, cam.y, w / cam.z, h / cam.z)
+    ctx.rect(0, RH + 4, wide, HALL - 8)
+    for (const room of rooms.values()) { const { x, y } = place(room.slot); ctx.rect(x, y, RW, RH) }
+    ctx.fill('evenodd')
+  }
+  for (const room of rooms.values()) {
+    if (!room.dark) continue
+    const { x, y } = place(room.slot)
+    box(ctx, 'rgba(14, 16, 40, .62)', x, y, RW, RH)
+  }
+  for (const one of people.values()) if (one.mood === 'wait' && !one.path.length) hourglass(Math.round(one.x) + 13, Math.round(one.y) - 14, time)
+
+  // Words are drawn at screen size, so they stay sharp at any zoom.
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  const sx = x => Math.round((x - cam.x) * cam.z), sy = y => Math.round((y - cam.y) * cam.z)
+  for (const [key, room] of rooms) {
+    const { x, y } = place(room.slot)
+    const seated = [...people.values()].filter(one => one.room === key && !one.boss && !one.leaving).length
+    pill(seated ? `${room.name} · ${seated}` : room.name, sx(x + RW / 2), sy(y - 4) - 4, { back: '#23263a', ink: '#fff', wide: RW * cam.z - 24, bold: true })
+  }
+  const store = place(rooms.get(SERVERS).slot)
+  if (cam.z >= 1.5) racks.forEach((name, i) => pill(name, sx(store.x + rackX(i)), sy(store.y + 46) - 10, { back: '#1d2130', ink: '#dfe6f5', wide: rackGap() * cam.z - 16 }))
+  const turn = Math.floor(time / 4000)
+  const talkers = {}
+  for (const one of people.values()) if (one.say && one.mood !== 'idle' && !one.path.length) (talkers[one.at.key] ??= []).push(one.id)
+  const loud = []
+  for (const one of [...people.values()].sort((a, b) => a.y - b.y)) {
+    const x = sx(one.x)
+    const up = one.dir === 'up' && !one.path.length
+    const name = up ? sy(one.y) + 12 : sy(one.y - 29) - 9
+    const picked = one.id === aimed
+    if (cam.z >= 1.5 || picked || one.id === hover) {
+      pill(one.name, x, name, { back: picked ? '#8fb8ff' : one.boss ? '#5b4a86' : '#23263acc', ink: picked ? '#141826' : '#fff', wide: Math.max(40 * cam.z - 14, picked || one.id === hover ? 150 : 0) })
+    }
+    // One bubble a room at a time, in turn; whoever needs you always shows theirs.
+    const group = talkers[one.at.key] ?? []
+    const got = one.got?.until > Date.now()
+    if (one.mood === 'ask' || one.id === hover || got || (one.staff && one.say) || (one.say && group[turn % group.length] === one.id)) {
+      loud.push([one, x, (up ? sy(one.y - 29) : name - 11) - 10])
+    }
+  }
+  for (const [one, x, y] of loud) {
+    const ask = one.mood === 'ask'
+    const words = one.got?.until > Date.now() ? one.got.text : one.say || (one.mood === 'idle' && one.at.key === LOUNGE && !one.path.length && PASTIMES[one.at.spot.does]?.say)
+    if (words) pill((ask ? '✋ ' : '') + words, x, y, { back: ask ? '#ffcf9f' : '#fff', ink: '#22232c', wide: 190, bold: ask })
+  }
+}
+
+// ---- Camera ----
+/** The part of the stage that no panel covers. */
+function clear() {
+  const w = scene.clientWidth, h = scene.clientHeight
+  const open = document.body.classList.contains('open')
+  if (narrow.matches) return { x: 0, y: 0, w, h: open ? h * 0.32 : h - 60 }
+  const x = 300
+  return { x, y: 0, w: w - x - (open ? 370 : 50), h: h - (at('feedbox').open ? at('feedbox').offsetHeight + 14 : 44) }
+}
+const snap = z => { const step = 1 / (devicePixelRatio || 1); return Math.min(6, Math.max(step, Math.floor(z / step + 1e-6) * step)) }
+function fit() {
+  const free = clear()
+  const wide = columns() * RW
+  cam.z = snap(Math.min(free.w / (wide + 24), free.h / (tall + 40)))
+  cam.x = wide / 2 - (free.x + free.w / 2) / cam.z
+  cam.y = tall / 2 - 8 - (free.y + free.h / 2) / cam.z
+  cam.moved = false
+}
+function zoom(by, px = scene.clientWidth / 2, py = scene.clientHeight / 2) {
+  const x = cam.x + px / cam.z, y = cam.y + py / cam.z
+  const step = 1 / (devicePixelRatio || 1)
+  cam.z = by > 0 ? Math.max(snap(cam.z * 1.3), snap(cam.z + step)) : snap(Math.min(cam.z / 1.3, cam.z - step))
+  cam.x = x - px / cam.z
+  cam.y = y - py / cam.z
+  cam.moved = true
+}
+/** Brings a person into the clear part of the stage. */
+function face(id) {
+  const one = people.get(id)
+  if (!one) return
+  const free = clear()
+  cam.z = Math.max(cam.z, snap(2))
+  cam.x = one.x - (free.x + free.w / 2) / cam.z
+  cam.y = one.y - 16 - (free.y + free.h / 2) / cam.z
+}
+const under = event => {
+  const x = cam.x + event.offsetX / cam.z, y = cam.y + event.offsetY / cam.z
+  return [...people.values()].filter(one => Math.abs(one.x - x) < 9 && y < one.y + 3 && y > one.y - 31).sort((a, b) => b.y - a.y)[0]
+}
+let drag
+scene.onpointerdown = event => {
+  drag = { x: event.clientX, y: event.clientY, cx: cam.x, cy: cam.y, far: false }
+  scene.setPointerCapture(event.pointerId)
+}
+scene.onpointermove = event => {
+  if (drag) {
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y
+    if (Math.hypot(dx, dy) > 4) drag.far = true
+    if (!drag.far) return
+    cam.x = drag.cx - dx / cam.z
+    cam.y = drag.cy - dy / cam.z
+    cam.moved = true
+  } else {
+    hover = under(event)?.id
+    scene.style.cursor = hover ? 'pointer' : 'grab'
+  }
+}
+scene.onpointerup = event => {
+  const one = drag && !drag.far && under(event)
+  drag = undefined
+  if (one?.room === SIGN) choose('approvals')
+  else if (one && !one.staff) aim(one.boss ?? one.id)
+}
+scene.onpointercancel = () => { drag = undefined }
+scene.onpointerleave = () => { hover = undefined }
+let rolled = 0
+scene.addEventListener('wheel', event => {
+  event.preventDefault()
+  rolled += event.deltaY
+  if (Math.abs(rolled) < 40) return
+  zoom(-rolled, event.offsetX, event.offsetY)
+  rolled = 0
+}, { passive: false })
+at('in').onclick = () => zoom(1)
+at('out').onclick = () => zoom(-1)
+at('fit').onclick = fit
+new ResizeObserver(() => { if (!cam.moved) fit() }).observe(scene)
+at('feedbox').ontoggle = () => { if (!cam.moved) fit() }
+
+let last = 0
+function frame(time) {
+  requestAnimationFrame(frame)
+  if (time - last < 30) return
+  const gone = (time - last) / 1000
+  last = time
+  for (const one of [...people.values()]) {
+    if (!one.path.length) continue
+    // Back from a hidden tab: everyone is where they were going.
+    if (gone > 2) { stand(one); continue }
+    walk(one, gone)
+  }
+  errand()
+  paint(time)
+}
+
+// ---- Wiring ----
+at('menu').onclick = () => {
+  if (document.body.classList.contains('open')) shut()
+  drawer(!document.body.classList.contains('listed'))
+}
+at('close').onclick = shut
+at('give').onclick = () => {
+  const name = sessions().find(one => one.id === aimed)?.name
+  aim(view.dispatcher.id, name ? `Give session "${name}" its next items.` : 'Give work to: ')
+}
+at('to').onchange = () => aim(at('to').value, '', true)
+at('clear').onclick = () => { at('text').value = filled = ''; at('said').textContent = ''; at('text').focus() }
+at('yes').onclick = () => { at('sure').close(); call('on', true) }
+at('no').onclick = () => at('sure').close()
+at('help').onclick = () => at('keys').showModal()
+at('filter').oninput = filter
+at('mine').onclick = () => {
+  at('mine').setAttribute('aria-pressed', at('mine').getAttribute('aria-pressed') !== 'true')
+  filter()
+}
+narrow.onchange = () => { drawer(false); fit() }
+at('compose').onsubmit = async event => {
+  event.preventDefault()
+  const to = at('to').value
+  const text = at('text').value.trim()
+  if (!to || !text) return
+  at('send').disabled = true
+  at('said').textContent = 'Sending...'
+  const data = await call('send', true, { to, text })
+  at('send').disabled = false
+  const said = data?.note ?? data?.error ?? at('note').textContent
+  // The text stays in the box unless the message left. By now the box may be on another session.
+  if (data?.note?.startsWith('Queued')) {
+    if (aimed === to && at('text').value.trim() === text) at('text').value = filled = ''
+    else if (drafts.get(to)?.trim() === text) drafts.delete(to)
+  }
+  if (aimed === to) at('said').textContent = said
+}
+// What was typed outlives a reload of the page.
+const KEEP = 'typed'
+addEventListener('pagehide', () => { stash(); sessionStorage.setItem(KEEP, JSON.stringify([...drafts].filter(([id, text]) => id && text))) })
+for (const [id, text] of JSON.parse(sessionStorage.getItem(KEEP) ?? '[]')) drafts.set(id, text)
+document.onkeydown = event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector('dialog[open]')) return
+  if (event.key === 'Escape') {
+    if (document.activeElement === at('filter')) at('filter').blur()
+    else if (document.body.classList.contains('open')) shut()
+    else drawer(false)
+    return
+  }
+  if (tab !== 'office' || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return
+  const lines = [...at('sessions').querySelectorAll('.pick:not([hidden])')]
+  const here = lines.indexOf(document.activeElement)
+  const keys = {
+    j: () => { drawer(narrow.matches); lines[Math.min(here + 1, lines.length - 1)]?.focus() },
+    k: () => { drawer(narrow.matches); lines[Math.max(here - 1, 0)]?.focus() },
+    '/': () => { drawer(narrow.matches); at('filter').focus() },
+    n: () => at('mine').click(),
+    r: () => { if (!busy) call('view', true) },
+    '+': () => zoom(1),
+    '-': () => zoom(-1),
+    0: fit,
+    '?': () => at('keys').showModal(),
+  }
+  if (!Object.hasOwn(keys, event.key)) return
+  event.preventDefault()
+  keys[event.key]()
+}
+for (const node of at('tabs').children) node.onclick = () => choose(node.id.slice(4))
+at('tabs').onkeydown = event => {
+  const all = [...at('tabs').children]
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+  if (!by) return
+  const next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length]
+  next.focus()
+  next.click()
+}
+call('view')
+lookAround()
+requestAnimationFrame(frame)
+setInterval(() => { if (!document.hidden) { call('view'); readDesk() } }, 30000)
+</script>

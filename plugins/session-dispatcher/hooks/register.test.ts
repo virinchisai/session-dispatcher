@@ -29,7 +29,7 @@ const RUN = [
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
   .join('\n')
 
-type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean }
+type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string }
 
 function world($: any, on: any, setup: Setup = {}) {
   const calls: string[][] = []
@@ -50,12 +50,13 @@ function world($: any, on: any, setup: Setup = {}) {
     written[e.path] = e.text
     return { value: undefined }
   })
-  on('fs.read', (_: unknown, e: any) => ({ value: e.path.endsWith('board.md') ? (setup.board ?? '') : '' }))
+  on('fs.read', (_: unknown, e: any) => ({ value: e.path.endsWith('board.md') ? (setup.board ?? '') : e.path.endsWith('events.json') ? (setup.events ?? '') : e.path.endsWith('claims.md') ? (setup.claims?.() ?? '') : '' }))
   on('process.run', (_: unknown, e: any) => {
     calls.push([...e.argv])
     if (setup.startThrows && e.argv.includes('--bg')) throw new Error('no such folder')
     if (setup.startError && e.argv.includes('--bg'))
       return { value: { exitCode: 1, stdout: '', stderr: setup.startError, isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv.includes('scan')) return out(JSON.stringify(setup.scan))
     if (e.argv[0] === 'find') return out(e.argv.includes('-mmin') ? '' : '/p/mine.jsonl\n')
     if (e.argv[0] === 'tail') return out(RUN)
     return out(JSON.stringify(setup.agents ?? []))
@@ -81,7 +82,7 @@ function world($: any, on: any, setup: Setup = {}) {
     await clock.advance(1000)
   }
   const spawns = () => calls.filter(argv => argv.includes('--bg')).length
-  return { calls, sent, written, replies, command, start, spawns }
+  return { calls, sent, written, replies, command, start, spawns, clock }
 }
 
 // A request runs un-awaited: let it finish before asserting.
@@ -189,11 +190,15 @@ test('New session passes a hostile folder as an argument, not as script', { opti
   expect(open?.some(part => part.includes('quoted form of (item 1 of argv)') && !part.includes(HOME))).toBe(true)
 })
 
-test('activity shows commands and what is running, without results or thinking', ON, async ($, on) => {
-  const w = world($, on, { agents: SESSIONS, requests: [{ action: 'activity', to: 'mine' }, { action: 'activity', to: 'outside' }] })
+test('the office shows commands and what is running, without results, thinking or outside sessions', ON, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, requests: [{ action: 'office', to: 'outside' }] })
   await w.command()
   await settle()
-  const shown = w.replies[0]?.activity
+  const office = w.replies[0]?.office
+  expect(office.map((one: any) => one.id).includes('outside')).toBe(false)
+  expect(w.calls.some(argv => argv.some(word => word.includes('outside')))).toBe(false)
+  const shown = office.find((one: any) => one.id === 'mine')
+  expect(shown.cwd).toBe(`${HOME}/acme`)
   expect(shown.steps.map((one: any) => [one.text, one.running])).toEqual([
     ['review #1', false],
     ['Read: /x', false],
@@ -201,7 +206,6 @@ test('activity shows commands and what is running, without results or thinking',
   ])
   expect(JSON.stringify(shown).includes('SECRET')).toBe(false)
   expect(JSON.stringify(shown).includes('secret thought')).toBe(false)
-  expect(Boolean(w.replies[1]?.activity.error)).toBe(true)
 })
 
 test('the pane draws on terminal and vscode', ON, async ($, on) => {
@@ -225,4 +229,57 @@ test('a changed option reaches config.json at session start, starting nothing', 
   await w.start()
   expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').exclude).toEqual(['private'])
   expect(w.spawns()).toBe(0)
+})
+
+const WATCH = { options: { ...ON.options, watch: true, githubUser: 'ann' } }
+
+test('new GitHub events wake the dispatcher window, marked as no approval', WATCH, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, scan: { new: 2, ping: true } })
+  await w.start()
+  expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').user).toBe('ann')
+  await w.clock.advance(5000)
+  await settle()
+  expect(w.sent.length).toBe(1)
+  expect(JSON.stringify(w.sent[0]).includes('boss')).toBe(true)
+  expect(w.sent[0]?.text.includes('2 new GitHub events')).toBe(true)
+  expect(w.sent[0]?.text.includes('not approval')).toBe(true)
+  await w.clock.advance(5 * 60_000)
+  await settle()
+  expect(w.calls.filter(argv => argv.includes('scan')).length).toBe(2)
+})
+
+test('nothing new wakes nobody', WATCH, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, scan: { new: 3, ping: false } })
+  await w.start()
+  await w.clock.advance(5000)
+  await settle()
+  expect(w.sent.length).toBe(0)
+})
+
+test('without the option GitHub is never looked at', ON, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS })
+  await w.start()
+  await w.clock.advance(20 * 60_000)
+  await settle()
+  expect(w.calls.some(argv => argv.includes('scan'))).toBe(false)
+})
+
+test('a draft shows on the page as something that needs you', ON, async ($, on) => {
+  const events = JSON.stringify({ events: { a: { thread: 'api#7', state: 'draft', agent: 'advisor', title: 'Retry' } } })
+  const w = world($, on, { agents: SESSIONS, board: BOARD, events, requests: [{ action: 'view' }] })
+  await w.command()
+  await settle()
+  const row = w.replies[0]?.view.rows[0]
+  expect([row.item, row.status, row.mine]).toEqual(['api#7 Retry', 'draft ready', true])
+  expect(row.needs.includes('/session-dispatcher:github-watch list')).toBe(true)
+})
+
+test('the page gets the racks, and only a claim made while it is open is looked up', ON, async ($, on) => {
+  const claims = (): string => `| item | session | assigned | status |\n| :- | :- | :- | :- |\n| api#1 | work | 1 | open |\n${w.replies.length ? '| api#44 new | work | 1 | open |\n' : ''}`
+  const w = world($, on, { agents: SESSIONS, claims, requests: [{ action: 'office' }, { action: 'office' }, { action: 'office' }] })
+  await w.command()
+  for (let i = 0; i < 5; i++) await settle()
+  expect(w.replies[0]?.racks).toEqual(['api', 'web'])
+  expect(w.replies[0]?.jobs).toEqual([])
+  expect(w.calls.filter(argv => argv.includes('files')).map(argv => argv.slice(-2))).toEqual([['files', 'api#44 new']])
 })
