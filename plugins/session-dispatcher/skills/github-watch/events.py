@@ -583,6 +583,8 @@ def mywork(folder, connect=client):
     if held.get('at') and now() - when(held['at']) < FRESH:
         return held
     config = read(f'{folder}/config.json', {})
+    if not config.get('repos'):  # a search with no repo: would cover all of GitHub
+        return {'at': stamp(now()), 'sections': []}
     ask, me = connect(config.get('user', ''))
     scope = ' '.join(f'repo:{repo}' for repo in config['repos'])
     part = 'number title url repository{name} comments(last:1){nodes{author{login}}}'
