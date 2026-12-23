@@ -539,11 +539,20 @@ const SHEETS = {
     ]
   },
   learning() {
+    const link = href => {
+      const node = el('a', href.slice(8, 90))
+      Object.assign(node, { href, target: '_blank', rel: 'noreferrer' })
+      return node
+    }
     const shelf = (title, state, none) => {
       const found = book.lessons.filter(one => one.state === state)
-      return part(`${title} (${found.length})`, ...found.map(one => group('line', el('p', one.text, 'wrap'), el('p', `${one.agent} · ${clock(one.at)} · number ${one.id}`, 'soft'))), ...(found.length ? [] : [el('p', none, 'soft')]))
+      return part(`${title} (${found.length})`, ...found.map(one => group('line', el('p', one.text, 'wrap'), el('p', `${one.agent} · ${clock(one.at)} · number ${one.id}`, 'soft'), ...(/^https:\/\//.test(one.source) ? [link(one.source)] : []))), ...(found.length ? [] : [el('p', none, 'soft')]))
     }
+    const { on, why, runs, most } = book.study
     return [
+      part('Study while idle',
+        el('p', `${runs.length} of ${most} runs in the last 24 hours, $${runs.reduce((sum, one) => sum + (one.usd ?? 0), 0).toFixed(2)}. ${why ? `Not now: ${why}.` : 'Free to study.'}`, 'wrap'),
+        group('acts', button(on ? 'Turn study off' : 'Turn study on', async () => { await call('study', true, { to: on ? 'off' : 'on' }); readDesk() }, 'study'))),
       shelf('Waiting for your OK', 'proposed', 'None. A lesson is proposed when you change or drop a draft and say why.'),
       shelf('In use', 'keep', 'None yet. Agents read these before each task.'),
       shelf('Turned down', 'drop', 'None.'),

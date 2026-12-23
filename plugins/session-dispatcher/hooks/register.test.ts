@@ -59,6 +59,7 @@ function world($: any, on: any, setup: Setup = {}) {
     if (setup.startError && e.argv.includes('--bg'))
       return { value: { exitCode: 1, stdout: '', stderr: setup.startError, isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv.includes('scan')) return out(JSON.stringify(setup.scan))
+    if (e.argv.includes('study')) return out(JSON.stringify({ skipped: 'agents have work' }))
     if (e.argv[0] === 'find') return out(e.argv.includes('-mmin') ? '' : '/p/mine.jsonl\n')
     if (e.argv[0] === 'tail') return out(RUN)
     return out(JSON.stringify(setup.agents ?? []))
@@ -265,6 +266,34 @@ test('without the option GitHub is never looked at', ON, async ($, on) => {
   await w.clock.advance(20 * 60_000)
   await settle()
   expect(w.calls.some(argv => argv.includes('scan'))).toBe(false)
+})
+
+test('study: the usage reading is shared and the timer asks events.py, only with the option', { options: { ...ON.options, study: true } }, async ($, on) => {
+  on('session.measure', (_: unknown, e: any) => ({ changed: e.changed }))
+  const w = world($, on, { agents: SESSIONS })
+  await w.start()
+  expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').study).toBe(true)
+  await $.session.measure({ context: {} as never, rateLimits: [{ kind: 'five_hour', percentUsed: 12.5 }, { kind: 'seven_day', percentUsed: 40 }], changed: ['rateLimits'] })
+  const used = JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/usage.json`] ?? '{}')
+  expect([used.five_hour, used.seven_day, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(used.at)]).toEqual([12.5, 40, true])
+  await w.clock.advance(5 * 60_000)
+  await settle()
+  expect(w.calls.filter(argv => argv.at(-1) === 'study').length).toBe(1)
+})
+
+test('study: never without the option', WATCH, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, scan: { new: 0, ping: false } })
+  await w.start()
+  await w.clock.advance(20 * 60_000)
+  await settle()
+  expect(w.calls.some(argv => argv.includes('study'))).toBe(false)
+})
+
+test('the page can switch studying off', ON, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, requests: [{ action: 'study', to: 'off' }] })
+  await w.command()
+  await settle()
+  expect(w.calls.some(argv => argv.slice(-2).join(' ') === 'study off')).toBe(true)
 })
 
 test('a draft shows on the page as something that needs you', ON, async ($, on) => {

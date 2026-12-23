@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { BoardRow, Step, View } from '../types'
-import { draftRows, guard, jobs, newEvents, WATCH_MS } from './github'
+import { draftRows, guard, jobs, newEvents, noteUsage, setStudy, study, WATCH_MS } from './github'
 
 const NAME = 'session-dispatcher'
 const PASS = `/${NAME}:dispatch`
@@ -35,6 +35,7 @@ type Config = {
   repos: string[]
   user: string
   watch: boolean
+  study: boolean
   exclude: string[]
   claude: string
   permissionMode: string
@@ -64,6 +65,7 @@ async function config($: EngineInterface): Promise<Config> {
     repos: list(options.repos),
     user: String(options.githubUser ?? '').trim(),
     watch: options.watch === true || options.watch === 'true',
+    study: options.study === true || options.study === 'true',
     exclude: list(options.exclude).map(one => one.toLowerCase()),
     claude,
     permissionMode: String(options.permissionMode || 'default'),
@@ -78,8 +80,8 @@ const within = (folders: string[], cwd: string) =>
 /** The bundled skill reads this: it cannot see the plugin's options. */
 async function share($: EngineInterface, cfg: Config) {
   await $.process.run(['mkdir', '-p', cfg.state])
-  const { folders, repos, user, exclude, claude } = cfg
-  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude }, null, 2)}\n`)
+  const { folders, repos, user, exclude, claude, study } = cfg
+  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude, study }, null, 2)}\n`)
 }
 
 async function agents($: EngineInterface): Promise<Agent[]> {
@@ -303,6 +305,7 @@ async function act($: EngineInterface, { action, to, text }: Request): Promise<s
   if (action === 'off') return `Stopped ${await turnOff($)}.`
   if (action === 'pass') return runPass($)
   if (action === 'new') return openSession($)
+  if (action === 'study') return setStudy($, 'python3', to)
   return 'Refreshed.'
 }
 
@@ -482,10 +485,14 @@ async function watchGitHub($: EngineInterface) {
 const watchTick = ($: EngineInterface) =>
   watchGitHub($).catch((err: unknown) => $.ui.toast(`session dispatcher: GitHub watch: ${String(err)}`))
 
+const studyTick = ($: EngineInterface) =>
+  study($, 'python3').catch((err: unknown) => $.ui.toast(`session dispatcher: study: ${String(err)}`))
+
 export const register: Register = (on, given) => {
   options = given
   // Runs only while the pane is open.
   let timer: { cancel: () => void } | undefined
+  let state = ''  // set in a session of a project folder
   guard(on, NAME, 'python3')
 
   on('session.start', async ($, e, next) => {
@@ -499,11 +506,18 @@ export const register: Register = (on, given) => {
     if (within(cfg.folders, e.cwd)) {
       $.clock.after(5000, () => void watchTick($))
       $.clock.every(WATCH_MS, () => void watchTick($))
+      if (cfg.study) $.clock.every(WATCH_MS, () => void studyTick($))
+      state = cfg.state
       $.clock.after(1000, () => void tick($))
       $.clock.every(HOUR, () => void tick($))
     }
     return next(e)
   })
+
+  on('session.measure', async ($, e, next) => {
+    if (state && e.rateLimits.length > 0) await noteUsage($, state, e.rateLimits)
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('command.run', { command: NAME }, async ($, e) => {
     const arg = e.args.trim()

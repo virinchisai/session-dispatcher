@@ -144,6 +144,26 @@ export async function newEvents($: EngineInterface, python: string): Promise<num
   return said.ping ? (said.new ?? 0) : 0
 }
 
+/** The last reading of the account's limits, from whichever project session measured last. */
+export async function noteUsage($: EngineInterface, state: string, limits: readonly { kind: string; percentUsed: number }[]) {
+  const used = Object.fromEntries(limits.map(one => [one.kind, one.percentUsed]))
+  await $.fs.write(`${state}/usage.json`, JSON.stringify({ ...used, at: new Date(await $.clock.now()).toISOString().replace(/\.\d+/, '') }))
+}
+
+/** Lets one free agent study. events.py holds the limits, so several open sessions cannot exceed them together. */
+export async function study($: EngineInterface, python: string) {
+  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study'], { timeoutMs: 330_000 })
+  if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
+  const said = JSON.parse(ran.stdout) as { lesson?: number; agent?: string }
+  if (said.lesson) await $.ui.toast(`The ${said.agent} proposes lesson ${said.lesson}: see the Learning tab`)
+}
+
+export async function setStudy($: EngineInterface, python: string, to = '') {
+  const ran = await $.process.run([python, '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'study', to === 'on' ? 'on' : 'off'])
+  if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
+  return to === 'on' ? 'Free agents may study.' : 'Studying is off.'
+}
+
 type Event = { thread: string; state: string; agent: string; title: string }
 
 /** Drafts that wait for the user, as board rows. */

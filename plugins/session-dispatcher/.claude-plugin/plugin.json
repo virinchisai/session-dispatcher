@@ -1,6 +1,6 @@
 {
   "name": "session-dispatcher",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing, on a local web page",
   "license": "MIT",
   "types": "./types/index.d.ts",
@@ -21,6 +21,12 @@
       "type": "boolean",
       "title": "Watch GitHub",
       "description": "Every 5 minutes, while a session is open in a project folder, look for new activity that concerns you. New events wake the dispatcher, which costs model tokens.",
+      "default": false
+    },
+    "study": {
+      "type": "boolean",
+      "title": "Study while idle",
+      "description": "When no GitHub work waits, a small model reads the web and proposes a lesson for one agent. At most 3 runs in 24 hours, up to $0.50 each, and none once the session or weekly usage reaches 60%.",
       "default": false
     },
     "githubUser": {

@@ -28,6 +28,7 @@ a project-scope install. Then configure it:
 | Project folders | Only sessions inside these are listed or contacted. Required. |
 | GitHub repositories | `owner/name` list. Work is taken only from these. |
 | Watch GitHub | Look for new activity every 5 minutes. Off by default. |
+| Study while idle | When no GitHub work waits, a small model with web access only looks for one useful rule for one agent. At most 3 runs in 24 hours, up to $0.50 each, none once session or weekly usage reaches 60%. The rule waits for your OK. Off by default. |
 | GitHub user | Whose activity to watch. Empty: the active `gh` account. |
 | Excluded names | Sessions whose name or folder contains one are ignored. |
 | claude command | Path to `claude`, if not the default. |
@@ -75,7 +76,7 @@ The other tabs above the office are for reading only:
 | Tab | Shows |
 | :- | :- |
 | Approvals | Drafts that wait for you, and threads that are stuck. It has no approve button: you say yes in the session |
-| Learning | What each agent learned, and lessons that wait for your OK |
+| Learning | What each agent learned, lessons that wait for your OK, and the study switch |
 | Costs | Time and tokens per agent; from ten runs on, the first five against the last five |
 | Timeline | What happened to each thread |
 
