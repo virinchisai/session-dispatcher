@@ -1,0 +1,25 @@
+{
+  "name": "session-dispatcher",
+  "displayName": "Session Dispatcher for Claude Code",
+  "description": "See what each Claude Code session is doing and hand out work. Needs the session-dispatcher plugin.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [{ "command": "sessionDispatcher.open", "title": "Session Dispatcher: Open" }],
+    "configuration": {
+      "title": "Session Dispatcher",
+      "properties": {
+        "sessionDispatcher.claudePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to the claude command. Empty: ~/.local/bin/claude"
+        }
+      }
+    }
+  }
+}

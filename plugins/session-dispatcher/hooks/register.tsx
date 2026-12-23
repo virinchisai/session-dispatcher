@@ -1,0 +1,529 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { BoardRow, Step, View } from '../types'
+
+const NAME = 'session-dispatcher'
+const PASS = `/${NAME}:dispatch`
+const NOT_CONFIGURED = `Set your project folders first: /plugin configure ${NAME}@${NAME}`
+const HOUR = 60 * 60_000
+const LOCK_MS = 2 * 60_000
+const REFRESH_MS = 30_000
+const BOARD_HEADER = '| session | status | item | needs you |'
+const CLAIMS_HEADER = '| item | session | assigned | status |'
+
+const view = atom({ plugin: 'session-dispatcher', key: 'view' } as const, null, { shape: 'view-1' })
+const note = atom({ plugin: 'session-dispatcher', key: 'note' } as const, '', { shape: 'note-1' })
+
+type Agent = {
+  id?: string
+  name?: string
+  kind?: string
+  state?: string
+  status?: string
+  pid?: number
+  cwd?: string
+  sessionId?: string
+  waitingFor?: string
+}
+
+type Request = { action: string; to?: string; text?: string }
+
+type Config = {
+  folders: string[]
+  repos: string[]
+  exclude: string[]
+  claude: string
+  permissionMode: string
+  state: string
+  projects: string
+}
+
+// Filled from the plugin's options by register().
+let options: Readonly<Record<string, unknown>> = {}
+
+const list = (value: unknown) =>
+  String(value ?? '')
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+
+async function config($: EngineInterface): Promise<Config> {
+  const home = (await $.env.get('HOME')) ?? ''
+  const claudeDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
+  let claude = String(options.claudePath ?? '').trim()
+  if (!claude) {
+    const local = `${home}/.local/bin/claude`
+    claude = (await $.process.run(['/bin/test', '-x', local])).exitCode === 0 ? local : 'claude'
+  }
+  return {
+    folders: list(options.folders).map(one => one.replace(/^~(?=\/|$)/, home).replace(/(?<=.)\/+$/, '')),
+    repos: list(options.repos),
+    exclude: list(options.exclude).map(one => one.toLowerCase()),
+    claude,
+    permissionMode: String(options.permissionMode || 'auto'),
+    state: `${claudeDir}/session-dispatcher`,
+    projects: `${claudeDir}/projects`,
+  }
+}
+
+const within = (folders: string[], cwd: string) =>
+  folders.some(folder => cwd === folder || cwd.startsWith(`${folder}/`))
+
+/** The bundled skill reads this: it cannot see the plugin's options. */
+async function share($: EngineInterface, cfg: Config) {
+  await $.process.run(['mkdir', '-p', cfg.state])
+  const { folders, repos, exclude, claude } = cfg
+  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, exclude, claude }, null, 2)}\n`)
+}
+
+async function agents($: EngineInterface): Promise<Agent[]> {
+  const { claude } = await config($)
+  const ran = await $.process.run([claude, 'agents', '--json', '--all'], { timeoutMs: 20_000 })
+  if (ran.exitCode !== 0) throw new Error(`claude agents failed: ${ran.stderr.slice(0, 200)}`)
+  return JSON.parse(ran.stdout) as Agent[]
+}
+
+// Background only: a window the user names this way is not the background dispatcher.
+const isDispatcher = (a: Agent) => a.name === NAME && a.kind === 'background'
+
+/** Listed dispatchers, dead ones included. */
+const listed = async ($: EngineInterface) => (await agents($)).filter(isDispatcher)
+
+const isActive = (a: Agent) => a.state === 'working' || a.state === 'blocked'
+
+// The /loop timer lives in the process: no pid means no dispatcher, whatever its state says.
+const running = async ($: EngineInterface) => (await listed($)).filter(a => a.pid !== undefined)
+
+/** Stops one and drops it from the list, so it cannot be revived. The transcript stays on disk. */
+async function retire($: EngineInterface, id: string): Promise<boolean> {
+  const { claude } = await config($)
+  const stopped = (await $.process.run([claude, 'stop', id])).exitCode === 0
+  if (stopped) await $.process.run([claude, 'rm', id])
+  return stopped
+}
+
+/** Starts the background dispatcher, only once the user has turned it on. */
+async function ensure($: EngineInterface): Promise<string> {
+  if ((await $.store.get('on')) !== true) return 'off'
+  const cfg = await config($)
+  if (!cfg.folders[0]) return NOT_CONFIGURED
+  if ((await running($)).length > 0) return 'already running'
+  // Several sessions start together: only the one that takes the lock spawns.
+  const held = await $.store.get('lock', { isVersioned: true })
+  const now = await $.clock.now()
+  if (typeof held.value === 'number' && now - held.value < LOCK_MS) return 'starting in another session'
+  const { isSet } = await $.store.set('lock', now, { ifVersion: held.version })
+  if (!isSet) return 'starting in another session'
+  // Stop dead ones first, so the supervisor cannot bring one back beside the new one.
+  for (const a of await listed($)) {
+    if (a.id && isActive(a)) await retire($, a.id)
+  }
+  await share($, cfg)
+  const ran = await $.process.run(
+    [cfg.claude, '--bg', `/loop 60m ${PASS}`, '--name', NAME, '--permission-mode', cfg.permissionMode, '--add-dir', cfg.state],
+    { cwd: cfg.folders[0], timeoutMs: 60_000 },
+  )
+  if (ran.exitCode !== 0) throw new Error(`start failed: ${ran.stderr.slice(0, 200)}`)
+  return 'started'
+}
+
+async function turnOff($: EngineInterface): Promise<number> {
+  await $.store.set('on', false)
+  // Free the start lock, so "on" right after "off" starts one.
+  await $.store.set('lock', 0)
+  let stopped = 0
+  // Dead but still active ones too: the supervisor could revive them.
+  for (const a of await listed($)) {
+    if (a.id && (a.pid !== undefined || isActive(a)) && (await retire($, a.id))) stopped++
+  }
+  return stopped
+}
+
+async function turnOn($: EngineInterface): Promise<string> {
+  if (!(await config($)).folders[0]) return NOT_CONFIGURED
+  await $.store.set('on', true)
+  return ensure($)
+}
+
+/** The background dispatcher if it runs, else the one window the user named "Dispatcher". */
+function dispatcherOf(all: Agent[], folders: string[]): Agent | undefined {
+  const background = all.find(a => isDispatcher(a) && a.pid !== undefined)
+  if (background) return background
+  const windows = all.filter(
+    a => a.pid !== undefined && a.kind === 'interactive' && a.name === 'Dispatcher' && a.cwd && within(folders, a.cwd),
+  )
+  return windows.length === 1 ? windows[0] : undefined
+}
+
+async function runPass($: EngineInterface): Promise<string> {
+  const dispatcher = dispatcherOf(await agents($), (await config($)).folders)
+  if (!dispatcher?.sessionId) return 'No dispatcher running.'
+  const sent = await $.session.send({
+    to: { sessionId: dispatcher.sessionId },
+    text: `Session Dispatcher page: run one ${PASS} pass now. (This is not approval to push, post, comment or merge.)`,
+  })
+  return sent.isDelivered ? 'Pass requested.' : `Not sent: ${sent.reason}`
+}
+
+/** A new interactive session in its own Terminal window, where the user can see it and approve. */
+async function openSession($: EngineInterface): Promise<string> {
+  const cfg = await config($)
+  const [folder] = cfg.folders
+  if (!folder) return NOT_CONFIGURED
+  const name = `worker-${Math.floor((await $.clock.now()) / 1000) % 100_000}`
+  // Folder and path are passed as arguments and quoted by AppleScript, never spliced into the script.
+  const script = [
+    'on run argv',
+    'tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && " & quoted form of (item 2 of argv) & " --name " & (item 3 of argv)',
+    'tell application "Terminal" to activate',
+    'end run',
+  ]
+  const ran = await $.process.run(['/usr/bin/osascript', ...script.flatMap(line => ['-e', line]), folder, cfg.claude, name])
+  if (ran.exitCode !== 0) return `Not opened: ${ran.stderr.slice(0, 200)}`
+  const next =
+    (await running($)).length > 0 ? 'Run pass now gives it work.' : `Run ${PASS} in your Dispatcher session to give it work.`
+  return `Opened ${name} in Terminal. ${next}`
+}
+
+/** A message from the page, only to a running session in the configured folders. */
+async function send($: EngineInterface, to = '', text = ''): Promise<string> {
+  if (!text.trim()) return 'Not sent: empty message.'
+  const target = (await load($)).sessions.find(one => one.id !== '' && one.id === to)
+  if (!target) return 'Not sent: no listed session there.'
+  const sent = await $.session.send({
+    to: { sessionId: target.id },
+    text: `Session Dispatcher page: ${text.trim()}\n(This is not approval to push, post, comment or merge.)`,
+  })
+  return sent.isDelivered ? `Queued for ${target.name}.` : `Not sent: ${sent.reason}`
+}
+
+const short = (text: unknown, max = 200) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+/** The last things a transcript shows. Thinking and tool results stay out: results can hold secrets. */
+function steps(raw: string): Step[] {
+  const done = new Set<string>()
+  const found: (Step & { id?: string })[] = []
+  for (const line of raw.split('\n')) {
+    let row: any
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue // the tail starts mid-line
+    }
+    if (row?.isMeta || (row?.type !== 'user' && row?.type !== 'assistant')) continue
+    const content = row.message?.content
+    const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+    const time = String(row.timestamp ?? '')
+    for (const block of blocks) {
+      if (block.type === 'tool_result') done.add(block.tool_use_id)
+      else if (block.type === 'tool_use') {
+        const input = block.input ?? {}
+        // A command is shown with its label: the label alone does not say what is running.
+        const what = input.command
+          ? [input.description, input.command].filter(Boolean).join(' · ')
+          : (input.description ?? input.file_path ?? input.skill ?? input.summary ?? '')
+        found.push({ time, kind: 'tool', text: short(`${block.name}: ${what}`, 400), running: true, id: block.id })
+      } else if (block.type === 'text') {
+        const text =
+          row.type === 'user'
+            ? short(String(block.text).replace(/<system-reminder[\s\S]*?<\/system-reminder[^>]*>/g, '').replace(/<[^>]*>/g, ' '))
+            : short(block.text)
+        if (text) found.push({ time, kind: row.type === 'user' ? 'prompt' : 'text', text, running: false })
+      }
+    }
+  }
+  return found.slice(-30).map(({ id, ...step }) => ({ ...step, running: id !== undefined && !done.has(id) }))
+}
+
+/** What one listed session, and its subagents, are doing now. */
+async function activity($: EngineInterface, id = '') {
+  const target = (await load($)).sessions.find(one => one.id !== '' && one.id === id)
+  if (!target) return { error: 'No listed session there.' }
+  const find = async (...args: string[]) =>
+    (await $.process.run(['find', ...args])).stdout.split('\n').filter(Boolean)
+  const tail = async (path: string) => (await $.process.run(['tail', '-c', '262144', path])).stdout
+  const [path] = await find((await config($)).projects, '-maxdepth', '2', '-name', `${target.id}.jsonl`)
+  if (!path) return { error: 'No transcript yet.' }
+  // A subagent writes its own file; one touched in the last two minutes counts as active.
+  const busy = await find(`${path.slice(0, -'.jsonl'.length)}/subagents`, '-name', 'agent-*.jsonl', '-mmin', '-2')
+  const agents = await Promise.all(
+    busy.slice(0, 5).map(async file => {
+      const meta = await $.fs.read(file.replace(/\.jsonl$/, '.meta.json')).then(
+        text => JSON.parse(String(text)),
+        () => ({}),
+      )
+      const last = steps(await tail(file)).at(-1)?.text ?? ''
+      return { name: short(meta.description ?? meta.agentType ?? 'subagent'), last }
+    }),
+  )
+  const { name, status, waitingFor } = target
+  return { name, status, waitingFor, steps: steps(await tail(path)), agents }
+}
+
+/** What each button does, in the pane and on the web page. */
+async function act($: EngineInterface, { action, to, text }: Request): Promise<string> {
+  if (action === 'send') return send($, to, text)
+  if (action === 'on') return `Dispatcher: ${await turnOn($)}.`
+  if (action === 'off') return `Stopped ${await turnOff($)}.`
+  if (action === 'pass') return runPass($)
+  if (action === 'new') return openSession($)
+  return 'Refreshed.'
+}
+
+/** Cells of each table row under `header`, or undefined when the table is missing or malformed. */
+function table(text: string, header: string): string[][] | undefined {
+  const lines = text.split('\n').map(line => line.trim())
+  const at = lines.indexOf(header)
+  if (at < 0) return undefined
+  const width = header.split('|').length - 2
+  const rows: string[][] = []
+  for (const line of lines.slice(at + 2)) {
+    if (!line.startsWith('|')) break
+    const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
+    if (cells.length !== width) return undefined
+    rows.push(cells)
+  }
+  return rows
+}
+
+const needsUser = (row: BoardRow) => !/^(no\b|-|—|$)/i.test(row.needs)
+
+async function load($: EngineInterface): Promise<View> {
+  const cfg = await config($)
+  const file = (name: string) => $.fs.read(`${cfg.state}/${name}`).then(String, () => '')
+  const [board, claims, queue, all] = await Promise.all([
+    file('board.md'),
+    file('claims.md'),
+    file('queue.md'),
+    agents($),
+  ])
+  const rows = (table(board, BOARD_HEADER) ?? []).map(
+    ([session = '', status = '', item = '', needs = '']) => ({ session, status, item, needs }),
+  )
+  const enabled = (await $.store.get('on')) === true
+  const boss = dispatcherOf(all, cfg.folders)
+  const claimed = table(claims, CLAIMS_HEADER)
+  return {
+    status: !enabled ? 'off' : all.some(a => isDispatcher(a) && a.pid !== undefined) ? 'running' : 'not running',
+    rows: rows.sort((a, b) => Number(needsUser(b)) - Number(needsUser(a))),
+    raw: table(board, BOARD_HEADER) ? '' : board,
+    heading: board.split('\n')[0]?.replace(/^#+\s*/, '') || 'No board yet.',
+    queue: queue.split('\n')[0] ?? '',
+    // No claims file yet is an empty list, not a broken one.
+    claimsRead: claims === '' || claimed !== undefined,
+    claims: (claimed ?? [])
+      .map(([item = '', session = '', , status = '']) => ({ item, session, status }))
+      .filter(claim => claim.status !== 'done' && claim.status !== 'dropped'),
+    setup: cfg.folders.length > 0 ? '' : NOT_CONFIGURED,
+    repos: cfg.repos,
+    canOpen: cfg.folders.length > 0 && (await $.process.run(['/bin/test', '-x', '/usr/bin/osascript'])).exitCode === 0,
+    sessions: all
+      .filter(a => a.pid !== undefined && a.cwd && within(cfg.folders, a.cwd))
+      .filter(a => !cfg.exclude.some(word => `${a.name} ${a.cwd}`.toLowerCase().includes(word)))
+      .map(a => ({
+        id: a.sessionId ?? '',
+        name: a.name ?? '(unnamed)',
+        status: a.status ?? a.state ?? '?',
+        waitingFor: a.waitingFor ?? '',
+      })),
+    dispatcher: boss?.sessionId ? { id: boss.sessionId, kind: boss.kind ?? '' } : null,
+  }
+}
+
+const refresh = async ($: EngineInterface) => {
+  try {
+    const next = await load($)
+    await update($, view, () => next)
+  } catch (err) {
+    await update($, note, () => String(err))
+  }
+}
+
+type Child = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
+
+/** The child's stdout, one line at a time: a piece can end mid-line. */
+async function* lines($: EngineInterface, child: Child) {
+  let rest = ''
+  for (;;) {
+    const piece = await $.process.read({ token: child })
+    if ('exit' in piece) return
+    if (piece.stream !== 'stdout' || !('text' in piece)) continue
+    const parts = (rest + piece.text).split('\n')
+    rest = parts.pop() ?? ''
+    yield* parts
+  }
+}
+
+/** One request from the web page. Never throws: the server waits for exactly one reply. */
+async function answer($: EngineInterface, request: Request) {
+  try {
+    // Polled while a session is open on the page: no note, no board reload.
+    if (request.action === 'activity') return { activity: await activity($, request.to) }
+    if (request.action !== 'view') {
+      await update($, note, () => 'Working…')
+      const said = await act($, request).catch((err: unknown) => String(err))
+      await update($, note, () => said)
+    }
+    const shown = await load($)
+    await update($, view, () => shown)
+    const rows = shown.rows.map(row => ({ ...row, mine: needsUser(row) }))
+    return { view: { ...shown, rows }, note: await read($, note) }
+  } catch (err) {
+    return { error: String(err) }
+  }
+}
+
+// The link and its server live as long as this load of the module.
+let web: Promise<string> | undefined
+
+/** Starts server.py, answers its requests until it exits, resolves with the link. */
+async function serve($: EngineInterface): Promise<string> {
+  const { token: child } = await $.process.open({ argv: ['python3', '-I', `${$.plugin.root}/server.py`] })
+  const out = lines($, child)
+  const first = await out.next()
+  if (first.done) throw new Error('server.py exited before printing its link')
+  const { url } = JSON.parse(first.value) as { url: string }
+  void (async () => {
+    try {
+      for await (const line of out) {
+        const reply = await answer($, JSON.parse(line) as Request)
+        await $.process.send({ token: child, text: `${JSON.stringify(reply)}\n` })
+      }
+    } finally {
+      web = undefined
+    }
+  })().catch((err: unknown) => $.ui.toast(`session dispatcher page: ${String(err)}`))
+  return url
+}
+
+const linkLine = ($: EngineInterface) => {
+  web ??= serve($)
+  return web.then(
+    url => `Browser: ${url}`,
+    (err: unknown) => {
+      web = undefined
+      return `No browser link: ${String(err)}`
+    },
+  )
+}
+
+/** Runs a button's job un-awaited: a press has a short budget, a start can take a minute. */
+function press($: EngineInterface, job: () => Promise<string>) {
+  void (async () => {
+    await update($, note, () => 'Working…')
+    const said = await job().catch((err: unknown) => String(err))
+    await update($, note, () => said)
+    await refresh($)
+  })()
+}
+
+const tick = ($: EngineInterface) =>
+  ensure($).catch((err: unknown) => $.ui.toast(`session dispatcher: ${String(err)}`))
+
+export const register: Register = (on, given) => {
+  options = given
+  // Runs only while the pane is open.
+  let timer: { cancel: () => void } | undefined
+
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: NAME,
+      description: 'Session dispatcher: board pane and browser link. "on" starts it, "off" stops it',
+    })
+    // A changed option reloads the plugin and lands here: a running dispatcher must see it.
+    const cfg = await config($)
+    await share($, cfg).catch((err: unknown) => $.ui.toast(`session dispatcher: ${String(err)}`))
+    if (within(cfg.folders, e.cwd)) {
+      $.clock.after(1000, () => void tick($))
+      $.clock.every(HOUR, () => void tick($))
+    }
+    return next(e)
+  })
+
+  on('command.run', { command: NAME }, async ($, e) => {
+    const arg = e.args.trim()
+    if (arg === 'off') return { text: `Session dispatcher off. Stopped ${await turnOff($)}.` }
+    if (arg === 'on') return { text: `Dispatcher: ${await turnOn($)}.` }
+    const cfg = await config($)
+    await share($, cfg)
+    await refresh($)
+    const opened = await $.ui.open({ id: NAME, title: 'Session Dispatcher' })
+    if (opened.isPlaced) {
+      timer?.cancel()
+      timer = $.clock.every(REFRESH_MS, () => void refresh($))
+      return { text: `Dispatcher pane opened.\n${await linkLine($)}` }
+    }
+    const board = await $.fs.read(`${cfg.state}/board.md`).then(String, () => 'No board yet.')
+    const status = (await $.store.get('on')) !== true ? 'off' : (await running($)).length > 0 ? 'running' : 'not running'
+    const link = await linkLine($)
+    return { text: `Dispatcher: ${status}\n${link}\n(No pane here: ${opened.reason})\n\n${board}` }
+  })
+
+  on('ui.close', async ($, e, next) => {
+    if (e.id === NAME) timer?.cancel()
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: NAME }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const shown = await read($, view)
+    const said = await read($, note)
+    if (!shown) return <Text dimColor>{said || 'Loading…'}</Text>
+    const ask = (row: BoardRow) =>
+      press($, async () => {
+        const filled = await $.prompt.fill({
+          text: `Board item "${row.item}" (session ${row.session}; ${row.needs}): `,
+          mode: 'append',
+        })
+        return filled.isFilled ? 'Added to your prompt.' : 'No prompt box to fill here.'
+      })
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box gap={1}>
+          <Text bold>Background dispatcher {shown.status}</Text>
+          {shown.status === 'off' ? (
+            <Button key="on" label="Turn on" onPress={() => press($, () => act($, { action: 'on' }))} />
+          ) : (
+            <Button key="off" label="Turn off" onPress={() => press($, () => act($, { action: 'off' }))} />
+          )}
+          {shown.dispatcher && (
+            <Button key="pass" label="Run pass now" onPress={() => press($, () => act($, { action: 'pass' }))} />
+          )}
+          {shown.canOpen && (
+            <Button key="new" label="New session" onPress={() => press($, () => act($, { action: 'new' }))} />
+          )}
+          <Button key="refresh" label="Refresh" onPress={() => press($, () => act($, { action: 'view' }))} />
+        </Box>
+        {shown.setup !== '' && <Text>{shown.setup}</Text>}
+        {said !== '' && <Text dimColor>{said}</Text>}
+        <Box flexDirection="column">
+          <Text bold>{shown.heading}</Text>
+          {shown.raw !== '' && <Text>{shown.raw}</Text>}
+          {shown.rows.map((row, i) => (
+            <Box gap={1}>
+              {needsUser(row) && <Button key={`ask-${i}`} label="Handle here" onPress={() => ask(row)} />}
+              <Text dimColor={!needsUser(row)}>
+                {row.session} [{row.status}] {row.item}: {row.needs}
+              </Text>
+            </Box>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>Sessions</Text>
+          {shown.sessions.map(one => (
+            <Text>{one.status} {one.name}</Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>{shown.claimsRead ? `Open claims (${shown.claims.length})` : 'claims.md did not parse'}</Text>
+          {shown.claims.map(claim => (
+            <Text>{claim.item}: {claim.session}, {claim.status}</Text>
+          ))}
+        </Box>
+        <Text dimColor>{shown.queue}</Text>
+      </Box>
+    )
+  })
+}

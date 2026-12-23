@@ -1,0 +1,14 @@
+{
+  "name": "session-dispatcher",
+  "version": "0.1.0",
+  "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing, on a local web page",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "folders": { "type": "string", "title": "Project folders", "description": "Comma-separated folders. Only sessions inside them are listed or contacted.", "default": "" },
+    "repos": { "type": "string", "title": "GitHub repositories", "description": "Comma-separated owner/name. Work is taken only from these.", "default": "" },
+    "exclude": { "type": "string", "title": "Excluded names", "description": "Comma-separated text. Sessions whose name or folder contains one are ignored.", "default": "" },
+    "claudePath": { "type": "string", "title": "claude command", "description": "Empty: ~/.local/bin/claude, else claude on PATH.", "default": "" },
+    "permissionMode": { "type": "string", "title": "Dispatcher permission mode", "description": "Mode of the background dispatcher started by Turn on. default waits for approvals.", "default": "auto", "options": ["auto", "default", "acceptEdits"] }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "session-dispatcher",
+  "owner": { "name": "session-dispatcher authors" },
+  "plugins": [
+    {
+      "name": "session-dispatcher",
+      "source": "./plugins/session-dispatcher",
+      "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing"
+    }
+  ]
+}
