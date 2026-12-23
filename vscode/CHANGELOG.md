@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- The full feature list on this page.
+
 ## 0.2.1
 
 - New screenshots and a feature list.

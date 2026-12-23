@@ -11,14 +11,35 @@ on what, who waits for you, who is free. Click a worker to see its last steps or
 
 ## Features
 
-- One room per project folder; subagents on your own pull requests and issues in their own room.
-- My work with a stand-up, drafts you approve with two presses, your posted items, costs, lessons and screenshots.
-- Click a worker to read its last steps, or write to it by keyboard or voice where the browser allows.
+**The office**
 
-Full list and credits in the [repository](https://github.com/virinchisai/session-dispatcher#readme).
+- Each project folder is a room and each session a person: typing, waiting with a raised hand, or resting in the break room.
+- Subagents arrive, work and leave. Those on your own pull requests and issues sit in **My PRs & Issues**.
+- Click a worker to see its last steps or write to it. **Speak** fills the message box by voice, where the browser can listen.
+- Counts, a filter, keyboard shortcuts, desktop notices, a date and time sign, and usage limits per account and app.
 
-This extension is a window onto the `session-dispatcher` Claude Code plugin. **It does nothing without that plugin.**
-It is a community project and is not made or endorsed by Anthropic.
+**Tabs**
+
+| Tab | Does |
+| :- | :- |
+| My work | A stand-up to copy, and the GitHub items waiting on you, each handed to a free session with one button |
+| Approvals | Drafts and questions waiting for you, stuck threads, long runs, two sessions on one item |
+| Drafts | Approve and Confirm to post, ask for changes, or clear |
+| Posted | What you approved from the office, and your own recent GitHub activity |
+| Timeline | What the office did with each thread |
+| Learning | Lessons each agent proposes, and the study switch |
+| Costs | Time and tokens per agent |
+| Screenshots | Your newest screenshots, added to a message with a click |
+| Server room | Names of your MCP servers, plugins, skills and hooks; no values |
+
+**Behind it**
+
+- A dispatcher that hands waiting work to free sessions.
+- A GitHub watch with reviewer, investigator, advisor, patcher and doctor agents that stop at a draft.
+
+**New session** opens a terminal and works on macOS only.
+
+Credits and more in the [repository](https://github.com/virinchisai/session-dispatcher#readme).
 
 ## Requirements
 
