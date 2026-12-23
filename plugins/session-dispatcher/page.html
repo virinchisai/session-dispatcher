@@ -343,6 +343,8 @@ function sessionOf(ref) {
   return found.length === 1 ? found[0].id : undefined
 }
 // Someone with unfinished rows on the board keeps their desk between turns.
+// Finished, and a question of theirs still waits on the user: the hand goes up.
+const raises = one => unanswered().some(row => sessionOf(row.session) === one.id)
 const owes = one => view?.rows.some(row => sessionOf(row.session) === one.id && !/^(done|idle)/i.test(row.status)) ?? false
 const targetFor = ref => sessionOf(ref) ?? view.dispatcher?.id  // unsure means the dispatcher
 
@@ -1032,7 +1034,7 @@ function arrange() {
   const now = Date.now()
   const wanted = new Map()
   for (const one of office) {
-    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined, clock: moodOf(one) === 'idle' ? undefined : clockOf(one), owes: owes(one) })
+    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined, clock: moodOf(one) === 'idle' ? undefined : clockOf(one), owes: owes(one), raised: moodOf(one) === 'idle' && raises(one) })
     for (const sub of one.agents) {
       wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id, clock: clockOf(sub) })
     }
@@ -1081,7 +1083,7 @@ function arrange() {
     Object.assign(one, want, { leaving: false })
     if (one.path.length) continue
     // A turn that has just ended is often followed by another: rest a moment before leaving the desk.
-    const goal = resting && !want.owes && now - one.idle > 8000 ? LOUNGE : want.room
+    const goal = resting && !want.owes && !want.raised && now - one.idle > 8000 ? LOUNGE : want.room
     // Nobody rests in one place forever.
     const restless = goal === LOUNGE && opened && !still.matches && now - one.since > 40000 + one.seed % 30000
     if ((one.at.key === goal && !restless) || (resting && one.at.key === LOUNGE && !restless)) continue
@@ -1261,7 +1263,7 @@ function draw1(g, one, x, y, time) {
   p(dark, -6, -16, 12, 11)
   p(shirt, -5, -15, 10, 9)
   if (one.boss && one.dir !== 'up') p('#f5f1e6', 1, -12, 3, 3)
-  const asking = one.mood === 'ask' && !walking
+  const asking = (one.mood === 'ask' || one.raised) && !walking
   const typing = sitting && one.mood === 'work'
   if (one.box) {
     p('#7c5631', -4, -13, 9, 8)
