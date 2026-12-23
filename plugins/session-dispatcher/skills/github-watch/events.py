@@ -684,6 +684,25 @@ def told(feed, repos):
     return done
 
 
+def setup(home):
+    """Names only of the MCP servers, plugins, skills and hooks set up for this user: settings hold secrets, so no values."""
+    def held(path):
+        try:
+            return read(path, {})
+        except (OSError, ValueError):
+            return {}
+
+    main, settings = held(f'{home}/.claude.json'), held(f'{home}/.claude/settings.json')
+    servers = set(main.get('mcpServers', {}))
+    for project in main.get('projects', {}).values():
+        servers |= set(project.get('mcpServers', {}))
+    skills = [os.path.basename(os.path.dirname(path)) for path in glob.glob(f'{home}/.claude/skills/*/SKILL.md')]
+    return [{'title': 'MCP servers (your settings; not those plugins or connectors add)', 'names': sorted(servers)},
+            {'title': 'Plugins turned on', 'names': sorted(name for name, on in settings.get('enabledPlugins', {}).items() if on)},
+            {'title': 'Your skills', 'names': sorted(skills)},
+            {'title': 'Hooks in your settings', 'names': sorted(f'{event}: {len(rules)}' for event, rules in settings.get('hooks', {}).items())}]
+
+
 def mywork(folder, connect=client, feed=happened):
     """{at, sections}: open threads that wait on the user. Kept ten minutes, so the page does not use up the API limit."""
     held = read(f'{folder}/work.json', {})
@@ -705,7 +724,7 @@ def mywork(folder, connect=client, feed=happened):
     mine = search(ask, f'{scope} is:open author:{me}', '...on Issue{number repository{name}} ...on PullRequest{number repository{name}}')
     own = sorted({f"{one['repository']['name']}#{one['number']}" for one in mine}
                  | {one['thread'] for part_ in sections if part_['title'] == 'Assigned to you' for one in part_['items']})
-    held = {'at': stamp(now()), 'own': own, 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
+    held = {'at': stamp(now()), 'setup': setup(os.path.expanduser('~')), 'own': own, 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
     os.makedirs(folder, exist_ok=True)
     write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
     return held

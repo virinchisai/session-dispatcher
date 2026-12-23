@@ -281,4 +281,12 @@ with tempfile.TemporaryDirectory() as folder:
     except SystemExit as err:
         assert 'may have been posted' in str(err)
     assert [one['agent'] for one in ev.desk(folder)['drafts']] == ['patcher'], 'the other draft stays, the sent one is not offered again'
+with tempfile.TemporaryDirectory() as home:
+    os.makedirs(f'{home}/.claude/skills/tidy')
+    ev.write(f'{home}/.claude/skills/tidy/SKILL.md', 'x')
+    ev.write(f'{home}/.claude.json', json.dumps({'mcpServers': {'one': {'env': {'KEY': 'secret-value'}}}, 'projects': {'/a': {'mcpServers': {'two': {}}}}}))
+    ev.write(f'{home}/.claude/settings.json', json.dumps({'enabledPlugins': {'p@m': True, 'off@m': False}, 'hooks': {'Stop': [{}]}}))
+    seen = ev.setup(home)
+    assert [one['names'] for one in seen] == [['one', 'two'], ['p@m'], ['tidy'], ['Stop: 1']]
+    assert 'secret-value' not in json.dumps(seen)
 print('events.py ok')
