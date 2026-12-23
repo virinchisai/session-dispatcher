@@ -97,6 +97,7 @@ test('turning it on starts one, in the first folder, and writes the config', ON,
   expect(w.spawns()).toBe(1)
   const spawn = w.calls.find(argv => argv.includes('--bg'))
   expect(spawn?.includes('/loop 60m /session-dispatcher:dispatch')).toBe(true)
+  expect(spawn?.[spawn.indexOf('--permission-mode') + 1]).toBe('default')
   expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').repos).toEqual(['acme/api', 'acme/web'])
 })
 

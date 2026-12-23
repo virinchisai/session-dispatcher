@@ -29,7 +29,7 @@ a project-scope install. Then configure it:
 | GitHub repositories | `owner/name` list. Work is taken only from these. |
 | Excluded names | Sessions whose name or folder contains one are ignored. |
 | claude command | Path to `claude`, if not the default. |
-| Dispatcher permission mode | Mode of the background dispatcher. `auto` by default. |
+| Dispatcher permission mode | Mode of the background dispatcher. `default` by default: it waits for your approval. |
 
 ## Use
 
@@ -58,4 +58,7 @@ If you name one of your own windows `Dispatcher` and run `/session-dispatcher:di
 - The page is served on `127.0.0.1` only, with a random token in the link. Anyone who has the link can use it.
 - **Watch** reads local session transcripts. It hides thinking and tool output, but shows prompts and full commands,
   including any secret typed inline in one.
-- Messages sent from the page are not approvals. Sessions still ask you before they push or post.
+- Messages sent from the page are not approvals. Sessions are told to stop at a draft.
+- The dispatcher reads text from GitHub that others can write. In `default` mode it waits for your approval
+  (`claude attach <id>`, id from `claude agents`). `auto` runs unattended: choose it only for repositories where
+  you trust everyone who can write there.

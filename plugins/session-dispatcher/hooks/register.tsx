@@ -61,7 +61,7 @@ async function config($: EngineInterface): Promise<Config> {
     repos: list(options.repos),
     exclude: list(options.exclude).map(one => one.toLowerCase()),
     claude,
-    permissionMode: String(options.permissionMode || 'auto'),
+    permissionMode: String(options.permissionMode || 'default'),
     state: `${claudeDir}/session-dispatcher`,
     projects: `${claudeDir}/projects`,
   }
