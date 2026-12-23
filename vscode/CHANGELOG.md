@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- New screenshots and a feature list.
+
 ## 0.2.0
 
 - First release on the Marketplace.

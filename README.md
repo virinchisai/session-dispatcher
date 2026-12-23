@@ -3,6 +3,40 @@
 Run several Claude Code sessions and see them on one page: what each is doing right now, what waits on you,
 and which GitHub items are claimed. A background dispatcher can hand review and reply work to idle sessions.
 
+![The office: rooms with sessions at their desks, and a list of what needs you](docs/office.png)
+
+## Features
+
+**The office**
+
+- Each project folder is a room and each session a person: typing, waiting with a raised hand, or resting in the break room.
+- Subagents arrive, work and leave. Those on your own pull requests and issues sit in **My PRs & Issues**.
+- Click a worker to see its last steps or write to it. **Speak** fills the message box by voice, where the browser can listen.
+- Counts, a filter, keyboard shortcuts, desktop notices, a date and time sign, and usage limits per account and app.
+
+**Tabs**
+
+| Tab | Does |
+| :- | :- |
+| My work | A stand-up to copy, and the GitHub items waiting on you, each handed to a free session with one button |
+| Approvals | Drafts and questions waiting for you, stuck threads, long runs, two sessions on one item |
+| Drafts | Approve and Confirm to post, ask for changes, or clear |
+| Posted | What you approved from the office, and your own recent GitHub activity |
+| Timeline | What the office did with each thread |
+| Learning | Lessons each agent proposes, and the study switch |
+| Costs | Time and tokens per agent |
+| Screenshots | Your newest screenshots, added to a message with a click |
+| Server room | Names of your MCP servers, plugins, skills and hooks; no values |
+
+**Behind it**
+
+- A dispatcher that hands waiting work to free sessions.
+- A GitHub watch with reviewer, investigator, advisor, patcher and doctor agents that stop at a draft.
+
+![My work: a stand-up and what waits on you](docs/my-work.png)
+
+![Drafts: approve, ask for changes, or clear](docs/drafts.png)
+
 ## Requirements
 
 - Claude Code 2.1.356 (the version this was built and tested with). It uses plugin hooks modules, so older versions may not load it.
@@ -71,15 +105,6 @@ with more than six people gets a second room.
 The **Screenshots** room holds your 12 newest screenshots. Click one to add its path to the message for a session, which
 can then read the picture.
 
-The other tabs above the office are for reading only:
-
-| Tab | Shows |
-| :- | :- |
-| Approvals | Drafts that wait for you, and threads that are stuck. It has no approve button: you say yes in the session |
-| Learning | What each agent learned, lessons that wait for your OK, and the study switch |
-| Costs | Time and tokens per agent; from ten runs on, the first five against the last five |
-| Timeline | What happened to each thread |
-
 Each person at work has a clock: amber after 20 minutes, red after 45 or the same step five times in a row, and a red one is listed under Approvals. Everyone working on one author's pull requests and issues wears that author's colour. The office shows the date and time; street lamps light up at dusk. Approvals also names two that edited one file or wrote to one pull request or issue in the last half hour, and the browser can notify you of a new wait.
 
 To add a pastime, add a line to `PASTIMES` in `page.html`, a place in `REST`, and its furniture.
@@ -120,7 +145,7 @@ After the plugin is installed, build and install the extension:
 
     cd vscode
     npx @vscode/vsce package
-    code --install-extension session-dispatcher-0.2.0.vsix
+    code --install-extension session-dispatcher-0.2.1.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 
@@ -141,3 +166,15 @@ If you name one of your own windows `Dispatcher` and run `/session-dispatcher:di
 - The dispatcher reads text from GitHub that others can write. In `default` mode it waits for your approval
   (`claude attach <id>`, id from `claude agents`). `auto` runs unattended: choose it only for repositories where
   you trust everyone who can write there.
+
+## Credits
+
+- No code from other repositories is included. The office, its pixel art and its pages were written for this project.
+- The idea of a pixel office for coding sessions was prompted by [habblaud](https://www.claudemod.com/mods/habblaud). None of its code or art is used.
+- It uses the [GitHub CLI](https://github.com/cli/cli), installed separately.
+
+Claude and Claude Code are trademarks of Anthropic. This is a community project, not made or endorsed by Anthropic.
+
+## License
+
+[MIT](LICENSE)

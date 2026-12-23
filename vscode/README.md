@@ -5,6 +5,18 @@ on what, who waits for you, who is free. Click a worker to see its last steps or
 
 ![The office: rooms with sessions at their desks, and a list of what needs you](https://raw.githubusercontent.com/virinchisai/session-dispatcher/main/vscode/media/office.png)
 
+![My work: a stand-up and what waits on you](https://raw.githubusercontent.com/virinchisai/session-dispatcher/main/docs/my-work.png)
+
+![Drafts: approve, ask for changes, or clear](https://raw.githubusercontent.com/virinchisai/session-dispatcher/main/docs/drafts.png)
+
+## Features
+
+- One room per project folder; subagents on your own pull requests and issues in their own room.
+- My work with a stand-up, drafts you approve with two presses, your posted items, costs, lessons and screenshots.
+- Click a worker to read its last steps, or write to it by keyboard or voice where the browser allows.
+
+Full list and credits in the [repository](https://github.com/virinchisai/session-dispatcher#readme).
+
 This extension is a window onto the `session-dispatcher` Claude Code plugin. **It does nothing without that plugin.**
 It is a community project and is not made or endorsed by Anthropic.
 
