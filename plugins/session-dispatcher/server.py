@@ -29,7 +29,8 @@ PAGE = r"""<!doctype html>
   #find { display: flex; gap: 16px; align-items: center; flex-wrap: wrap }
   input[type=search] { font: inherit; padding: 4px 8px; min-width: 280px }
   dialog { width: min(560px, 90vw) }
-  #watch { width: min(820px, 92vw); max-height: 82vh }
+  #watch { width: min(820px, 92vw); max-height: 82vh; padding-top: 0 }
+  #watchbar { position: sticky; top: 0; background: Canvas; display: flex; justify-content: space-between; align-items: center; gap: 12px }
   #steps li { margin: 4px 0; overflow-wrap: anywhere }
   .tool { font-family: ui-monospace, monospace; font-size: 12px }
   .running { font-weight: 600 }
@@ -56,11 +57,10 @@ PAGE = r"""<!doctype html>
   </form>
 </dialog>
 <dialog id="watch">
-  <h2 id="watching"></h2>
+  <div id="watchbar"><h2 id="watching"></h2><button id="close" type="button">Close</button></div>
   <div id="agents"></div>
   <p class="dim">Newest first. Refreshes every 3 seconds.</p>
   <ul id="steps"></ul>
-  <button id="close" type="button">Close</button>
 </dialog>
 <dialog id="sure">
   <p>Your Dispatcher window is already dispatching. Two dispatchers can assign the same item twice.</p>
@@ -282,6 +282,7 @@ async function watch(id) {
   const mine = ++turn
   show({ name: 'Loading', status: '...', agents: [], steps: [] })
   at('watch').showModal()
+  at('watch').scrollTop = 0
   while (mine === turn) {
     try {
       const res = await fetch('/activity', {

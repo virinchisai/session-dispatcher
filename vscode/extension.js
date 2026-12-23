@@ -26,7 +26,9 @@ function show(body, script = '') {
 <meta http-equiv="Content-Security-Policy"
   content="default-src 'none'; frame-src http://127.0.0.1:*; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
 <style>html,body{margin:0;padding:0;height:100%}iframe{border:0;width:100%;height:100vh;display:block}
-.msg{padding:16px}</style>
+.msg{padding:16px}
+/* The framed page takes light or dark from here, not from the operating system. */
+.vscode-dark,.vscode-high-contrast{color-scheme:dark}.vscode-light,.vscode-high-contrast-light{color-scheme:light}</style>
 ${body}
 <script nonce="${nonce}">const vscode = acquireVsCodeApi();${script}</script>`
 }
