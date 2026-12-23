@@ -31,6 +31,16 @@ a project-scope install. Then configure it:
 | claude command | Path to `claude`, if not the default. |
 | Dispatcher permission mode | Mode of the background dispatcher. `default` by default: it waits for your approval. |
 
+### Trust two folders before **Turn on**
+
+The background session cannot show a trust prompt, so it fails to start until you have accepted one for your first
+project folder and for the dispatcher's own folder. Run `claude` once in each, accept the prompt, then exit:
+
+    cd /path/to/your/first/project && claude
+    mkdir -p ~/.claude/session-dispatcher && cd ~/.claude/session-dispatcher && claude
+
+If you set `CLAUDE_CONFIG_DIR`, the second folder is `session-dispatcher` inside it.
+
 ## Use
 
     /session-dispatcher        board pane and a browser link

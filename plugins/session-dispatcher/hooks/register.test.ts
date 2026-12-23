@@ -29,7 +29,7 @@ const RUN = [
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
   .join('\n')
 
-type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[] }
+type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean }
 
 function world($: any, on: any, setup: Setup = {}) {
   const calls: string[][] = []
@@ -53,6 +53,9 @@ function world($: any, on: any, setup: Setup = {}) {
   on('fs.read', (_: unknown, e: any) => ({ value: e.path.endsWith('board.md') ? (setup.board ?? '') : '' }))
   on('process.run', (_: unknown, e: any) => {
     calls.push([...e.argv])
+    if (setup.startThrows && e.argv.includes('--bg')) throw new Error('no such folder')
+    if (setup.startError && e.argv.includes('--bg'))
+      return { value: { exitCode: 1, stdout: '', stderr: setup.startError, isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'find') return out(e.argv.includes('-mmin') ? '' : '/p/mine.jsonl\n')
     if (e.argv[0] === 'tail') return out(RUN)
     return out(JSON.stringify(setup.agents ?? []))
@@ -122,6 +125,25 @@ test('off stops it and on right after starts one', ON, async ($, on) => {
   await w.command('off')
   await w.command('on')
   expect(w.spawns()).toBe(1)
+})
+
+test('a failed start says why in full, stays off, and the next try starts again', ON, async ($, on) => {
+  const why = `Added folder not trusted: /home/dev/${'deep/'.repeat(50)}. Start claude there once and accept the trust prompt.`
+  const w = world($, on, { startError: why, requests: [{ action: 'on' }] })
+  await w.command()
+  await settle()
+  expect(w.replies[0]?.note.includes('accept the trust prompt')).toBe(true)
+  expect(w.replies[0]?.view.status).toBe('off')
+  const typed = await w.command('on')
+  expect(typed.text.includes('accept the trust prompt')).toBe(true)
+  expect(w.spawns()).toBe(2)
+})
+
+test('a start that throws frees the lock too', ON, async ($, on) => {
+  const w = world($, on, { startThrows: true })
+  await w.command('on')
+  await w.command('on')
+  expect(w.spawns()).toBe(2)
 })
 
 test('the page lists only the folders, without excluded names', ON, async ($, on) => {

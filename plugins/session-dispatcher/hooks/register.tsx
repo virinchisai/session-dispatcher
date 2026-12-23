@@ -115,17 +115,22 @@ async function ensure($: EngineInterface): Promise<string> {
   if (typeof held.value === 'number' && now - held.value < LOCK_MS) return 'starting in another session'
   const { isSet } = await $.store.set('lock', now, { ifVersion: held.version })
   if (!isSet) return 'starting in another session'
-  // Stop dead ones first, so the supervisor cannot bring one back beside the new one.
-  for (const a of await listed($)) {
-    if (a.id && isActive(a)) await retire($, a.id)
+  try {
+    // Stop dead ones first, so the supervisor cannot bring one back beside the new one.
+    for (const a of await listed($)) {
+      if (a.id && isActive(a)) await retire($, a.id)
+    }
+    await share($, cfg)
+    const ran = await $.process.run(
+      [cfg.claude, '--bg', `/loop 60m ${PASS}`, '--name', NAME, '--permission-mode', cfg.permissionMode, '--add-dir', cfg.state],
+      { cwd: cfg.folders[0], timeoutMs: 60_000 },
+    )
+    if (ran.exitCode !== 0) throw new Error(`start failed: ${ran.stderr.slice(0, 600)}`)
+    return 'started'
+  } catch (err) {
+    await $.store.set('lock', 0) // a failed start must not hold off the next try
+    throw err
   }
-  await share($, cfg)
-  const ran = await $.process.run(
-    [cfg.claude, '--bg', `/loop 60m ${PASS}`, '--name', NAME, '--permission-mode', cfg.permissionMode, '--add-dir', cfg.state],
-    { cwd: cfg.folders[0], timeoutMs: 60_000 },
-  )
-  if (ran.exitCode !== 0) throw new Error(`start failed: ${ran.stderr.slice(0, 200)}`)
-  return 'started'
 }
 
 async function turnOff($: EngineInterface): Promise<number> {
@@ -142,8 +147,13 @@ async function turnOff($: EngineInterface): Promise<number> {
 
 async function turnOn($: EngineInterface): Promise<string> {
   if (!(await config($)).folders[0]) return NOT_CONFIGURED
+  const was = await $.store.get('on')
   await $.store.set('on', true)
-  return ensure($)
+  // A failed start puts the setting back, so the page still offers "Turn on".
+  return ensure($).catch(async (err: unknown) => {
+    await $.store.set('on', was === true)
+    throw err
+  })
 }
 
 /** The background dispatcher if it runs, else the one window the user named "Dispatcher". */
@@ -444,7 +454,9 @@ export const register: Register = (on, given) => {
   on('command.run', { command: NAME }, async ($, e) => {
     const arg = e.args.trim()
     if (arg === 'off') return { text: `Session dispatcher off. Stopped ${await turnOff($)}.` }
-    if (arg === 'on') return { text: `Dispatcher: ${await turnOn($)}.` }
+    if (arg === 'on')
+      // Answer with the reason: a thrown hook is dropped and the user sees nothing.
+      return { text: await turnOn($).then(said => `Dispatcher: ${said}.`, (err: unknown) => String(err)) }
     const cfg = await config($)
     await share($, cfg)
     await refresh($)
