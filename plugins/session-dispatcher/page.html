@@ -436,7 +436,7 @@ function drawRooms() {
     inside.sort((a, b) => (moodOf(b) === 'ask') - (moodOf(a) === 'ask'))
     return group('room', title, ...inside.flatMap(one => {
       const mood = moodOf(one)
-      const node = button(undefined, () => aim(one.id), 'session ' + one.id)
+      const node = button(undefined, () => pick(one.id), 'session ' + one.id)
       const face = el('canvas', undefined, 'face')
       face.width = face.height = 14
       face.ariaHidden = 'true'
@@ -559,7 +559,7 @@ const SHEETS = {
       ...(overlaps().length ? [part(`Two on one thing (${overlaps().length})`, ...overlaps().map(({ what, who }) => group('card', el('b', what.split('/').pop()),
         el('p', who.map(one => one.name).join(' and '), 'soft'),
         group('acts', ...who.map(({ boss }) => button(`Ask ${boss.name}`, () => { choose('office'); aim(boss.id, `Another is also working on ${what}. Say in one line what you are doing with it, and do not post or push it until I say which of you does.`) }, 'two ' + what + boss.id))))))] : []),
-      part(`Other questions (${others.length})`, ...others.map(one => group('card', item(one), el('p', one.needs, 'wrap'), el('p', `${one.session} · ${one.status}`, 'soft'),
+      part(`Other questions (${others.length})`, el('p', `From the board of ${view.heading}. A row stays until the Dispatcher writes the board again.`, 'soft wrap'), ...others.map(one => group('card', item(one), el('p', one.needs, 'wrap'), el('p', `${one.session} · ${one.status}`, 'soft'),
         group('acts', button('Answer', () => { choose('office'); aim(targetFor(one.session), `About "${one.item}": `) }, 'reply ' + one.item)))),
       ...(others.length ? [] : [el('p', 'Nothing on the board needs you.', 'soft')])),
     ]
@@ -773,6 +773,8 @@ function aim(id, text = '', keep = false) {
   else if (text) at('text').focus()
   else if (narrow.matches) at('close').focus()
 }
+/** A click on someone: opens their panel, or closes it when it is theirs that is open. */
+const pick = id => (aimed === id && document.body.classList.contains('open') ? shut() : aim(id))
 function mark() {
   for (const node of at('sessions').querySelectorAll('.pick')) {
     node.setAttribute('aria-pressed', node.dataset.key === 'session ' + aimed)
@@ -1692,7 +1694,7 @@ scene.onpointerup = event => {
   const one = click && under(event)
   drag = undefined
   if (one?.room === SIGN) choose('approvals')
-  else if (one && !one.staff) aim(one.boss ?? one.id)
+  else if (one && !one.staff) pick(one.boss ?? one.id)
   else if (click && inShots(event)) choose('shots')
 }
 scene.onpointercancel = () => { drag = undefined }
@@ -1796,7 +1798,14 @@ document.onkeydown = event => {
   event.preventDefault()
   keys[event.key]()
 }
-for (const node of at('tabs').children) node.onclick = () => choose(node.id.slice(4))
+for (const node of at('tabs').children) {
+  node.onclick = () => {
+    const name = node.id.slice(4)
+    if (name !== 'office') return choose(tab === name ? 'office' : name)
+    // Office again: put away whatever lies over the office.
+    if (tab === 'office') { if (document.body.classList.contains('open')) shut(); drawer(false); fit() } else choose('office')
+  }
+}
 at('tabs').onkeydown = event => {
   const all = [...at('tabs').children]
   const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
