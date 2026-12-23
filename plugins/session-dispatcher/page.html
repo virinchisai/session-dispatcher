@@ -855,7 +855,7 @@ const LOBBY = ' lobby', LOUNGE = ' lounge', SERVERS = ' servers', SIGN = ' sign-
 const still = matchMedia('(prefers-reduced-motion: reduce)')
 const scene = at('scene')
 const ctx = scene.getContext('2d')
-const rooms = new Map([[LOBBY, { name: 'Lobby', slot: 0 }], [LOUNGE, { name: 'Lounge', slot: 1 }], [SERVERS, { name: 'Server room', slot: 2 }], [SIGN, { name: 'Your sign-off', slot: 3 }], [SHOTS, { name: 'Screenshots', slot: 4 }]])
+const rooms = new Map([[LOBBY, { name: 'Reception', slot: 0 }], [LOUNGE, { name: 'Break Room', slot: 1 }], [SERVERS, { name: 'Server Room', slot: 2 }], [SIGN, { name: 'Your Approvals', slot: 3 }], [SHOTS, { name: 'Screenshot Gallery', slot: 4 }]])
 const FIXED = rooms.size
 const people = new Map()
 const cam = { x: 0, y: 0, z: 2, moved: false }
@@ -999,7 +999,7 @@ function arrange() {
     const used = new Set([...rooms.values()].map(one => one.slot))
     let slot = FIXED
     while (used.has(slot)) slot++
-    rooms.set(room, { name: home.split('/').pop() + room.slice(home.length), slot })
+    rooms.set(room, { name: titled(home.split('/').pop()) + room.slice(home.length), slot })
     base = null
   }
   for (const [id, want] of wanted) {
@@ -1336,6 +1336,7 @@ const PAD = 420
 // The plan limits, as last reported by any session.
 let usage = {}
 const used = () => [['five_hour', 'Session'], ['seven_day', 'Week']].map(([kind, name]) => (kind in usage ? ` · ${name} ${Math.round(usage[kind])}%` : '')).join('')
+const titled = folder => folder.replace(/(^|[-_])(\w)/g, (_, gap, first) => (gap ? ' ' : '') + first.toUpperCase())
 const dayPart = date => { const h = date.getHours(); return h >= 5 && h < 12 ? 'Morning' : h >= 12 && h < 17 ? 'Afternoon' : h >= 17 && h < 20 ? 'Evening' : 'Night' }
 const LAMPS = 96  // one street lamp every so many pixels
 let base = null  // everything that never moves, drawn once per layout
@@ -1633,7 +1634,8 @@ function paint(time) {
     const up = one.dir === 'up' && !one.path.length
     const name = up ? sy(one.y) + 12 : sy(one.y - 29) - 9
     const picked = one.id === aimed
-    if (cam.z >= 1.5 || picked || one.id === hover) {
+    // A session is named at any size; at a distance the others are named on hover.
+    if (cam.z >= 1.5 || picked || one.id === hover || (!one.boss && !one.staff && one.at.key !== SIGN)) {
       const level = one.clock?.level
       pill([one.clock?.text, one.name].filter(Boolean).join(' · '), x, name, { back: picked ? '#8fb8ff' : level === 'red' ? '#b3261e' : level === 'amber' ? '#f2b84b' : one.boss ? '#5b4a86' : '#23263acc', ink: picked || level === 'amber' ? '#141826' : '#fff', wide: Math.max(40 * cam.z - 14, picked || one.id === hover ? 150 : 0) })
     }
