@@ -607,7 +607,7 @@ let armed = 0
 const SHEETS = {
   drafts() {
     // A cleared card stays away until its file is written again. Nothing is deleted.
-    const cleared = one => `draft ${one.title} ${one.at}`
+    const cleared = one => `draft ${one.title} ${one.at} ${one.sum}`
     const waiting = book.drafts.filter(one => !answered.has(cleared(one)))
     return [part(`Drafts waiting (${waiting.length})`, ...waiting.map(one => {
       const key = `${one.thread} ${one.agent} ${one.sum}`
@@ -626,7 +626,7 @@ const SHEETS = {
         aim(view.dispatcher?.id, `Change the ${one.thread ? `${one.agent} draft for ${one.thread}` : `draft in ${one.title}`}, do not post it: `)
       }, 'change ' + one.title + key)
       return group('card', el('b', `${one.thread} ${one.title}`), el('p', `${one.agent} · ${clock(one.at)}`, 'soft'),
-        el('pre', one.post || one.text, 'wrap'), el('p', one.post ? `Approving posts this as a comment on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change,
+        el('pre', one.post || one.text, 'wrap'), el('p', one.post ? `Approving posts this as ${{ APPROVE: 'an approving review', REQUEST_CHANGES: 'a review asking for changes', COMMENT: 'a comment review' }[one.event] ?? 'a comment'} on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change,
           button('Clear item', () => { answered.add(cleared(one)); keepAnswered(); drawSheet() }, 'clear ' + cleared(one))))
     }), ...(waiting.length ? [] : [el('p', 'No drafts are waiting.', 'soft')]))]
   },

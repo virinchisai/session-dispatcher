@@ -289,4 +289,31 @@ with tempfile.TemporaryDirectory() as home:
     seen = ev.setup(home)
     assert [one['names'] for one in seen] == [['one', 'two'], ['p@m'], ['tidy'], ['Stop: 1']]
     assert 'secret-value' not in json.dumps(seen)
+with tempfile.TemporaryDirectory() as folder:
+    ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
+    os.makedirs(f'{folder}/drafts')
+    sha = 'a' * 40
+    ev.write(f'{folder}/drafts/all.md', f'# mine\n\n## 1. ask a person\nnote\n\n## 2. #7: approve\n\n<!-- event: APPROVE commit: {sha} -->\nGood.\n\n---\n\n## 3. #8: reply\n<!-- event: REPLY -->\nThanks.\n')
+    seen = ev.desk(folder)['drafts']
+    assert [(one['to'], one['event'], one['post']) for one in seen] == [('acme/api#7', 'APPROVE', 'Good.'), ('acme/api#8', 'REPLY', 'Thanks.')], 'only marked sections'
+    sent = []
+    send = lambda *args: sent.append(args)
+    ev.post_by_hand(folder, 'acme/api#7', seen[0]['sum'], send)
+    assert sent == [('', 'acme/api', '7', 'Good.', 'APPROVE', sha)]
+    try:
+        ev.post_by_hand(folder, 'acme/api#7', seen[0]['sum'], send)
+    except SystemExit:
+        pass
+    assert len(sent) == 1 and [one['to'] for one in ev.desk(folder)['drafts']] == ['acme/api#8'], 'once, then gone'
+    calls = []
+
+    def run(path, data=None):
+        calls.append(path)
+        return {'head': {'sha': 'b' * 40}}
+
+    try:
+        ev.review('', 'acme/api', '7', 'Good.', 'APPROVE', sha, run)
+        raise AssertionError('a moved pull request is not approved')
+    except SystemExit:
+        assert calls == ['repos/acme/api/pulls/7']
 print('events.py ok')

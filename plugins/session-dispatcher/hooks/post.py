@@ -6,5 +6,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import events
 
 thread, agent, shown = sys.argv[1:]
-events.post(events.state_dir(), thread, agent, shown)
+if agent == 'file':
+    events.post_by_hand(events.state_dir(), thread, shown)
+else:
+    events.post(events.state_dir(), thread, agent, shown)
 print(f'Posted on {thread}.')

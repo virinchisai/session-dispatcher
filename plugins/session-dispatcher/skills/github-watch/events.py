@@ -557,6 +557,58 @@ def digest(where, body):
     return hashlib.sha256(f'{where}\n{body}'.encode()).hexdigest()
 
 
+# A draft written by hand is posted only where its own marker says how: nothing else in these files is for GitHub.
+MARK = re.compile(r'^<!-- event: (APPROVE|REQUEST_CHANGES|COMMENT|REPLY)(?: commit: ([0-9a-f]{40}))?(?: on: ([\w.-]+/[\w.-]+#\d+))? -->[ \t]*$', re.M)
+
+
+def by_hand(folder, repos):
+    """One entry for each marked section of the drafts written by hand; a file with none is one entry to read only."""
+    ours = tuple(f'-{agent}.md' for agent in AGENTS)
+    found = []
+    for path in sorted(glob.glob(f'{folder}/drafts/*.md'), key=os.path.getmtime, reverse=True)[:20]:
+        name = os.path.basename(path)
+        if name.endswith(ours):
+            continue
+        with open(path, encoding='utf-8', errors='replace') as file:
+            text = file.read(200000)
+        at = stamp(datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc))
+        marked = []
+        for section in re.split(r'^(?=## )', text, flags=re.M):
+            mark = MARK.search(section)
+            if not mark:
+                continue
+            event, commit, on = mark.groups()
+            head = section.split('\n', 1)[0].lstrip('# ').strip()
+            number = re.search(r'#(\d+)', head)
+            to = on or (f'{repos[0]}#{number[1]}' if number and repos else '')
+            body = re.sub(r'\n---\s*$', '', section[mark.end():].strip()).strip()
+            fine = bool(to and body and to.split('#')[0] in repos and (commit or event == 'REPLY') and 'SHA_PENDING' not in body)
+            marked.append({'thread': to, 'title': head[:120] if head else name, 'url': '', 'agent': 'file', 'at': at, 'text': body,
+                           'post': body if fine else '', 'to': to, 'event': event, 'commit': commit or '',
+                           'sum': digest(to, f'{event} {commit}\n{body}') if fine else ''})
+        found += marked or [{'thread': '', 'title': name, 'url': '', 'agent': 'file', 'at': at, 'text': text[:20000], 'post': '', 'sum': ''}]
+    return found
+
+
+def post_by_hand(folder, thread, sum_, send=None):
+    """Posts one marked section, once, only if it is still the text the user was shown."""
+    config = read(f'{folder}/config.json', {})
+    with ledger(folder) as book:
+        sent = book.setdefault('sent', [])
+        one = next((one for one in by_hand(folder, config.get('repos', [])) if one['sum'] == sum_ != '' and one['to'] == thread), None)
+        if not one or sum_ in sent:
+            raise SystemExit('the draft changed or was already posted: read it again')
+        unsure = False
+        try:
+            (send or review)(config.get('user', ''), *thread.split('#'), one['post'], one['event'], one['commit'])
+        except subprocess.TimeoutExpired:
+            unsure = True
+        sent.append(sum_)
+        log(book, thread, 'posted', agent='file', note='approved in the office' + (', timed out: check the thread' if unsure else ''))
+    if unsure:
+        raise SystemExit('it may have been posted: check the thread')
+
+
 def post(folder, thread, agent, sum_, connect=None):
     """Posts one draft as a comment, only if it is still the text the user was shown (`sum_`)."""
     config = read(f'{folder}/config.json', {})
@@ -586,16 +638,38 @@ def post(folder, thread, agent, sum_, connect=None):
         raise SystemExit('it may have been posted: check the thread')
 
 
-def comment(user, repo, number, body):
+def as_user(user):
+    """Returns run(path, data) calling `gh api` as `user`, and nobody else."""
     gh, env = find_gh(), dict(os.environ)
     if user:  # without a token gh would post as whichever account is active
         token = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, timeout=30)
         if token.returncode or not token.stdout.strip():
             raise SystemExit(f'not posted: no GitHub token for {user}')
         env['GH_TOKEN'] = token.stdout.strip()
-    ran = subprocess.run([gh, 'api', f'repos/{repo}/issues/{number}/comments', '-F', 'body=@-'], input=body, capture_output=True, text=True, env=env, timeout=60)
-    if ran.returncode:
-        raise SystemExit(f'not posted: {ran.stderr.strip()[:200]}')
+
+    def run(path, data=None):
+        ran = subprocess.run([gh, 'api', path, *(['--input', '-'] if data else [])], input=json.dumps(data) if data else None,
+                             capture_output=True, text=True, env=env, timeout=60)
+        if ran.returncode:
+            raise SystemExit(f'not posted: {ran.stderr.strip()[:200]}')
+        return json.loads(ran.stdout)
+
+    return run
+
+
+def comment(user, repo, number, body):
+    as_user(user)(f'repos/{repo}/issues/{number}/comments', {'body': body})
+
+
+def review(user, repo, number, body, event, commit, run=None):
+    """A marked draft: a plain reply, or a review of exactly the commit it was written for."""
+    run = run or as_user(user)
+    if event == 'REPLY':
+        return run(f'repos/{repo}/issues/{number}/comments', {'body': body})
+    head = run(f'repos/{repo}/pulls/{number}')['head']['sha']
+    if head != commit:
+        raise SystemExit(f'not posted: the pull request moved on to {head[:8]} since this review was written')
+    run(f'repos/{repo}/pulls/{number}/reviews', {'body': body, 'event': event, 'commit_id': commit})
 
 
 def desk(folder):
@@ -611,13 +685,8 @@ def desk(folder):
                                    'post': sendable(text) if agent in POSTABLE and where else '', 'to': where, 'sum': digest(where, sendable(text))})
             except FileNotFoundError:
                 trouble.append(f'{thread}: the draft of {agent} is missing')
-    # Drafts written by hand (no thread and agent) are shown to read, never posted from the page.
-    ours = {os.path.basename(draft_path(folder, one['thread'], one['agent'])) for one in drafts}
-    for path in sorted(glob.glob(f'{folder}/drafts/*.md'), key=os.path.getmtime, reverse=True)[:20]:
-        name = os.path.basename(path)
-        if name not in ours and not any(name.endswith(f'-{agent}.md') for agent in AGENTS):
-            with open(path, encoding='utf-8', errors='replace') as file:
-                drafts.append({'thread': '', 'title': name, 'url': '', 'agent': 'file', 'at': stamp(datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc)), 'text': file.read(20000), 'post': '', 'sum': ''})
+    done = set(book.get('sent', []))
+    drafts += [one for one in by_hand(folder, read(f'{folder}/config.json', {}).get('repos', [])) if not one['sum'] or one['sum'] not in done]
     runs = [one for one in book.get('log', []) if one['what'] == 'draft']
     ends = [one for one in book.get('log', []) if one['what'] in ('posted', 'dropped')]
     costs = []
