@@ -735,6 +735,7 @@ async function lookAround() {
         if (failed) { failed = false; at('note').textContent = '' }
         office = data.office
         usage = data.usage ?? {}
+        team = data.team ?? []
         hire(data.jobs, data.racks)
         const files = JSON.stringify(data.jobs)
         if (files !== fetches) { fetches = files; redraw(() => drawFetches(data.jobs)) }
@@ -1335,6 +1336,8 @@ const gloom = () => {
 const PAD = 420
 // The plan limits, as last reported by any session.
 let usage = {}
+// Teammates and their letters, where the host names them.
+let team = []
 const used = () => [['five_hour', 'Session'], ['seven_day', 'Week']].map(([kind, name]) => (kind in usage ? ` · ${name} ${Math.round(usage[kind])}%` : '')).join('')
 const titled = folder => folder.replace(/(^|[-_])(\w)/g, (_, gap, first) => (gap ? ' ' : '') + first.toUpperCase())
 const dayPart = date => { const h = date.getHours(); return h >= 5 && h < 12 ? 'Morning' : h >= 12 && h < 17 ? 'Afternoon' : h >= 17 && h < 20 ? 'Evening' : 'Night' }
@@ -1647,7 +1650,11 @@ function paint(time) {
     }
   }
   // Which colour is whose work, for everyone on screen now.
-  const names = new Map([...people.values()].filter(one => one.job && !one.leaving).map(one => [one.job.by, shirtOf(one.job)]))
+  const listed = new Set(team.map(one => one.login))
+  const names = new Map([
+    ...team.map(one => [`${one.short} · ${one.name}`, SHIRT[one.shirt]]),
+    ...[...people.values()].filter(one => one.job && !one.leaving && !listed.has(one.job.by)).map(one => [one.job.by, shirtOf(one.job)]),
+  ])
   const free = clear()
   const date = new Date()
   pill(`${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${dayPart(date)}${used()}`, free.x + free.w / 2, 16, { back: '#23263a', ink: '#fff', wide: 460, bold: true })
