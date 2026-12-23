@@ -155,6 +155,7 @@
     <button type="button" role="tab" id="tab-timeline" aria-controls="sheet" aria-selected="false" tabindex="-1">Timeline</button>
     <button type="button" role="tab" id="tab-shots" aria-controls="sheet" aria-selected="false" tabindex="-1">Screenshots</button>
     <button type="button" role="tab" id="tab-drafts" aria-controls="sheet" aria-selected="false" tabindex="-1">Drafts</button>
+    <button type="button" role="tab" id="tab-posted" aria-controls="sheet" aria-selected="false" tabindex="-1">Posted</button>
   </nav>
   <p id="note" role="status"></p>
 </header>
@@ -611,6 +612,14 @@ const SHEETS = {
         el('pre', one.post || one.text, 'wrap'), el('p', one.post ? `Approving posts this as a comment on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change))
     }), ...(book.drafts.length ? [] : [el('p', 'No drafts are waiting.', 'soft')]))]
   },
+  posted() {
+    const here = book.log.filter(one => one.what === 'posted' && String(one.note).startsWith('approved in the office'))
+    return [part(`Approved from your office (${here.length})`, ...here.map(one => group('log', el('time', clock(one.at)), el('b', one.thread), el('span', `draft by ${one.agent} · ${one.note}`))),
+      ...(here.length ? [] : [el('p', 'Nothing approved here yet.', 'soft')])),
+    part('What you did on GitHub', ...(mywork?.done ?? []).map(one => group('log', el('time', clock(one.at)),
+    Object.assign(el('a', `${one.what} ${one.thread}`, 'item wrap'), { href: /^https:\/\/github\.com\//.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }))),
+    ...(mywork?.done?.length ? [] : [el('p', 'Nothing read yet.', 'soft')]))]
+  },
   work() {
     return [el('p', `Read from GitHub ${clock(mywork.at)}. It is read again after ten minutes.`, 'soft'),
       ...mywork.sections.map(({ title, items }) => part(`${title} (${items.length})`, ...items.slice(0, 30).map(one => group('card',
@@ -665,9 +674,7 @@ const SHEETS = {
       one.first == null ? 'after 10 runs' : `${span(one.first)}, ${span(one.last)}`])) : el('p', 'No agent has finished a task yet.', 'soft')),
     ...(book.runs.length ? [part('Latest runs', table(['Thread', 'Agent', 'When', 'Time', 'Tokens'], book.runs.map(one => [one.thread, one.agent, clock(one.at), span(one.seconds), tokens(one.tokens)])))] : []),
   ],
-  timeline: () => [part('What you did on GitHub', ...(mywork?.done ?? []).map(one => group('log', el('time', clock(one.at)),
-    Object.assign(el('a', `${one.what} ${one.thread}`, 'item wrap'), { href: /^https:\/\/github\.com\//.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }))),
-    ...(mywork?.done?.length ? [] : [el('p', 'Nothing read yet.', 'soft')])), part('What the office did', ...book.log.map(one => group('log', el('time', clock(one.at)), el('b', one.thread),
+  timeline: () => [part('What the office did', ...book.log.map(one => group('log', el('time', clock(one.at)), el('b', one.thread),
     el('span', [one.what === 'draft' ? `draft by ${one.agent}` : one.what, one.changed && 'after your changes', one.what === 'draft' && span(one.seconds), one.note].filter(Boolean).join(' · ')))),
   el('p', book.scanned ? `Last look at GitHub: ${clock(book.scanned)}` : 'The GitHub watch has not run yet.', 'soft'))],
 }
@@ -742,7 +749,7 @@ async function readDesk() {
   if (tab === 'shots') return readShots()
   if (tab === 'office') return
   try {
-    if (tab === 'timeline') mywork = (await post('work')).work ?? mywork
+    if (tab === 'posted') mywork = (await post('work')).work ?? mywork
     const data = await post(tab === 'work' ? 'work' : 'desk')
     if (data.error) throw new Error(data.error)
     const now = JSON.stringify([tab, data.desk, view?.rows, mywork?.at])

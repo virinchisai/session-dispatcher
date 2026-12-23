@@ -576,7 +576,7 @@ def post(folder, thread, agent, sum_, connect=None):
             (connect or comment)(config.get('user', ''), *where, body)
         except subprocess.TimeoutExpired:  # GitHub may have taken it: never offer it again
             unsure = True
-        log(book, thread, 'posted', agent=agent, **({'note': 'timed out, check the thread'} if unsure else {}))
+        log(book, thread, 'posted', agent=agent, note='approved in the office' + (', timed out: check the thread' if unsure else ''))
         for event in events:
             left = [one for one in event.get('drafts', []) if one != agent]
             event.update(state='draft' if left else 'posted', changed=stamp(now()), drafts=left)
