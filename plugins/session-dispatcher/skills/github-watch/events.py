@@ -33,7 +33,7 @@ import tempfile
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FILES = '''query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){
- ... on PullRequest{changedFiles files(first:30){nodes{path}}} ... on Issue{body}}}}'''
+ ... on PullRequest{author{login} changedFiles files(first:30){nodes{path}}} ... on Issue{author{login} body}}}}'''
 PATH = re.compile(r'(?<![\w/.:-])(?:[\w.-]+/)+[\w.-]+\.[A-Za-z]\w{0,5}\b')
 OVERLAP = datetime.timedelta(minutes=15)  # GitHub's search index lags; ids keep an event from counting twice
 PING_AGAIN = datetime.timedelta(minutes=30)
@@ -222,7 +222,7 @@ def look_up(ask, repos, threads):
         else:
             paths = list(dict.fromkeys(PATH.findall(item.get('body') or '')))
             total = len(paths)
-        found[thread] = {'files': paths[:30], 'more': max(0, total - 30), 'at': stamp(now())}
+        found[thread] = {'files': paths[:30], 'more': max(0, total - 30), 'at': stamp(now()), 'by': (item.get('author') or {}).get('login', '')}
     return found
 
 
@@ -236,6 +236,8 @@ def fetch(folder, threads, connect=client):
         return {}
     with ledger(folder) as book:
         kept = {**book.get('files', {}), **found}
+        # In the order first seen, so each person keeps one shirt colour on the page.
+        book['people'] = list(dict.fromkeys([*book.get('people', []), *(one['by'] for one in found.values() if one['by'])]))
         # shortcut: the page only shows recent ones, so 50 are plenty.
         book['files'] = dict(sorted(kept.items(), key=lambda one: one[1]['at'])[-50:])
     return found
@@ -586,7 +588,7 @@ def front(folder):
         rows('Threads an agent has now', [f"{thread} since {events[0]['changed']}" for thread, events in threads(book, ('assigned',)).items()]),
         rows('Trouble', shown['trouble']),
         rows('Sessions', [f"{one.get('name') or 'unnamed'} in {os.path.basename(one['cwd'])}: {one.get('status') or one.get('state') or '?'} {one.get('waitingFor') or ''}" for one in ours]),
-        rows('Lessons that wait for the user', [f"{one['id']} {one['agent']}: {one['text']}" for one in shown['lessons'] if one['state'] == 'proposed']),
+        rows('Lessons that wait for the user', [f"{one['id']} {one['agent']}: {'found on the web, read it in the Learning tab' if one.get('source') else one['text']}" for one in shown['lessons'] if one['state'] == 'proposed']),
         rows('Cost by agent', [f"{one['agent']}: {one['runs']} runs, usually {one['seconds']} s, {one['total']} tokens in all" for one in shown['costs']]),
         rows('Latest first', [' '.join(str(one[key]) for key in ('at', 'thread', 'what', 'agent', 'note') if one.get(key)) for one in shown['log'][:25]]),
         rows('Board of the dispatcher', [board] if board else []),

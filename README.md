@@ -80,6 +80,8 @@ The other tabs above the office are for reading only:
 | Costs | Time and tokens per agent; from ten runs on, the first five against the last five |
 | Timeline | What happened to each thread |
 
+Each person at work has a clock: amber after 20 minutes, red after 45 or the same step five times in a row, and a red one is listed under Approvals. Everyone working on one author's pull requests and issues wears that author's colour. The office shows the date and time; street lamps light up at dusk.
+
 To add a pastime, add a line to `PASTIMES` in `page.html`, a place in `REST`, and its furniture.
 
 ## GitHub watch (optional)

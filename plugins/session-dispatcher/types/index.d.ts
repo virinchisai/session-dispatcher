@@ -27,4 +27,4 @@ declare module 'claude-code' {
 }
 
 /** The files of one pull request or issue, on their way to the session or subagent `to`. */
-export type Job = { thread: string; title: string; files: string[]; more: number; at: string; to: string; who: string }
+export type Job = { thread: string; title: string; files: string[]; more: number; at: string; to: string; who: string; /** Whose work it is, and that person's place in the list of colours; -1: unknown. */ by: string; shirt: number }

@@ -72,5 +72,7 @@ test('files go to the agent named after the thread, or to the session that claim
   const ledger = JSON.stringify({ files: { 'api#12': held, 'acme-Web#3': held, 'api#1': held, 'api#9': held } })
   const seats = [{ id: 'boss', name: 'Dispatcher', agents: [{ id: 'a1', name: 'reviewer api#12' }] }, { id: 'abcd1234', name: 'one', agents: [] }]
   expect(match(ledger, claims, seats).map(one => [one.thread, one.to])).toEqual([['api#12', 'boss a1'], ['acme-Web#3', 'abcd1234'], ['api#1', ''], ['api#9', '']])
+  const known = JSON.stringify({ people: ['ann', 'bob'], files: { 'api#12': { ...held, by: 'bob' }, 'api#1': held } })
+  expect(match(known, claims, seats).map(one => [one.by, one.shirt])).toEqual([['bob', 1], ['', -1]])
   expect(match('{', claims, seats)).toEqual([])
 })

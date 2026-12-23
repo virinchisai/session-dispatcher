@@ -184,7 +184,7 @@ export function draftRows(events: string, plugin: string) {
   }))
 }
 
-type Held = { files: string[]; more: number; at: string }
+type Held = { files: string[]; more: number; at: string; by?: string }
 type Seat = { id: string; name: string; agents: { id: string; name: string }[] }
 
 /** Open rows of claims.md: what is claimed, and by which session. */
@@ -222,14 +222,14 @@ export async function jobs($: EngineInterface, python: string, state: string, se
 
 /** Every item with looked-up files, and who has it: the agent named after it, else the session that claimed it. */
 export function match(ledger: string, claims: ReturnType<typeof openClaims>, seats: Seat[]): Job[] {
-  let book: { files?: Record<string, Held>; events?: Record<string, Event> } = {}
+  let book: { files?: Record<string, Held>; events?: Record<string, Event>; people?: string[] } = {}
   try {
     book = JSON.parse(ledger || '{}')
   } catch {}
   const events = Object.values(book.events ?? {})
   return Object.entries(book.files ?? {}).map(([thread, held]) => {
     const title = events.find(one => one.thread === thread)?.title ?? ''
-    const job = { thread, title, files: held.files, more: held.more, at: held.at }
+    const job = { thread, title, files: held.files, more: held.more, at: held.at, by: held.by ?? '', shirt: (book.people ?? []).indexOf(held.by ?? '') }
     for (const seat of seats) {
       const agent = seat.agents.find(one => one.name.split(/[^\w.#-]+/).includes(thread))
       if (agent) return { ...job, to: `${seat.id} ${agent.id}`, who: agent.name }

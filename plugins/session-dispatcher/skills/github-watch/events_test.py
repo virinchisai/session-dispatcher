@@ -39,8 +39,8 @@ def connect(_):
         if 'headRefName' in query:
             return {'repository': {'defaultBranchRef': {'name': 'main'}, 'issueOrPullRequest': {'headRefName': 'fix', 'isCrossRepository': variables['number'] == 3} if variables['number'] < 9 else {}}}
         if 'number' in variables:
-            return {'repository': {'issueOrPullRequest': {'body': 'see src/a.ts, src/a.ts and https://x.y/b/c.html, not e.g.'} if variables['number'] == 2
-                                   else {'changedFiles': 31, 'files': {'nodes': [{'path': f'f{i}.py'} for i in range(30)]}}}}
+            return {'repository': {'issueOrPullRequest': {'author': {'login': 'ann'}, 'body': 'see src/a.ts, src/a.ts and https://x.y/b/c.html, not e.g.'} if variables['number'] == 2
+                                   else {'author': None, 'changedFiles': 31, 'files': {'nodes': [{'path': f'f{i}.py'} for i in range(30)]}}}}
         kind = re.search(r'(?<!-)\b(involves|review-requested|reviewed-by|author):me', variables['q']).group(1)
         # Two pages, so that paging is exercised.
         nodes, half = world[kind], len(world[kind]) // 2
@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert held['api#2']['files'] == ['src/a.ts'] and held['api#2']['more'] == 0, 'an issue names its files'
     assert len(held['api#5']['files']) == 30 and held['api#5']['more'] == 1, 'a pull request changes them'
     assert set(ev.read(f'{folder}/events.json', {})['files']) == {'api#2', 'api#5'}
+    assert held['api#2']['by'] == 'ann' and held['api#5']['by'] == '' and ev.read(f'{folder}/events.json', {})['people'] == ['ann'], 'a deleted account has no colour'
     names = {'repos': ['acme/api', 'acme/acme-Web'], 'default': 'acme/api'}
     assert [ev.named(names, item) for item in ('api#5 re-check', 'Web#3', '#7 conflict', 'other#1', 'no number')] == ['api#5', 'acme-Web#3', 'api#7', None, None]
     assert ev.named({'repos': names['repos']}, '#7') is None, 'no repository named: no guess'
@@ -209,6 +210,7 @@ with tempfile.TemporaryDirectory() as folder:
     for pair in (('--model', 'haiku'), ('--max-budget-usd', '0.5'), ('--tools', 'WebSearch,WebFetch'), ('--allowedTools', 'WebSearch,WebFetch')):
         assert argv[argv.index(pair[0]) + 1] == pair[1], pair
     assert {'--safe-mode', '--strict-mcp-config', '--no-session-persistence'} <= set(argv)
+    assert 'Read the failing' not in ev.front(folder) and '1 reviewer: found on the web' in ev.front(folder), 'web text reaches no session before the user kept it'
     answers(json.dumps({'structured_output': {'rule': 'x' * 201, 'source': 'javascript:alert(1)'}}))
     assert 'failed' in ev.study(folder) and len(ev.desk(folder)['lessons']) == 1 and len(runs()) == 2, 'a bad answer counts and proposes nothing'
     answers(good)

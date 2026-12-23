@@ -254,7 +254,7 @@ function steps(raw: string): Step[] {
       }
     }
   }
-  return found.slice(-30).map(({ id, ...step }) => ({ ...step, running: id !== undefined && !done.has(id) }))
+  return found.map(({ id, ...step }) => ({ ...step, running: id !== undefined && !done.has(id) }))
 }
 
 /** The sessions the page may show and write to. */
@@ -271,6 +271,13 @@ const sessionsOf = (cfg: Config, all: Agent[]) =>
     }))
 
 /** What every listed session, and its subagents, are doing now. The one the page has open (`to`) comes with more steps. */
+/** Since when it works on the last request, and how often its last step came in a row. */
+function pace(all: Step[]) {
+  const tools = all.filter(one => one.kind === 'tool')
+  const other = tools.findLastIndex(one => one.text !== tools.at(-1)?.text)
+  return { since: (all.findLast(one => one.kind === 'prompt') ?? all[0])?.time ?? '', same: tools.length - 1 - other }
+}
+
 async function office($: EngineInterface, to = '') {
   const cfg = await config($)
   const seated = sessionsOf(cfg, await agents($)).filter(one => one.id !== '')
@@ -280,7 +287,7 @@ async function office($: EngineInterface, to = '') {
   return Promise.all(
     seated.map(async one => {
       const [path] = await find(cfg.projects, '-maxdepth', '2', '-name', `${one.id}.jsonl`)
-      if (!path) return { ...one, steps: [], agents: [] }
+      if (!path) return { ...one, steps: [], agents: [], since: '', same: 0 }
       // A subagent writes its own file; one touched in the last two minutes counts as active.
       const busy = await find(`${path.slice(0, -'.jsonl'.length)}/subagents`, '-name', 'agent-*.jsonl', '-mmin', '-2')
       const helpers = await Promise.all(
@@ -289,11 +296,13 @@ async function office($: EngineInterface, to = '') {
             text => JSON.parse(String(text)),
             () => ({}),
           )
-          const last = steps(await tail(file)).at(-1)?.text ?? ''
-          return { id: file.slice(file.lastIndexOf('/') + 1), name: short(meta.description ?? meta.agentType ?? 'subagent'), last }
+          const all = steps(await tail(file))
+          const first = steps((await $.process.run(['head', '-n', '1', file])).stdout)
+          return { id: file.slice(file.lastIndexOf('/') + 1), name: short(meta.description ?? meta.agentType ?? 'subagent'), last: all.at(-1)?.text ?? '', ...pace([...first, ...all.filter(step => step.kind === 'tool')]) }
         }),
       )
-      return { ...one, steps: steps(await tail(path)).slice(one.id === to ? -30 : -5), agents: helpers }
+      const all = steps(await tail(path))
+      return { ...one, steps: all.slice(one.id === to ? -30 : -5), agents: helpers, ...pace(all) }
     }),
   )
 }

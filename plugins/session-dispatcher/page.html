@@ -302,6 +302,13 @@ function moodOf(one) {
   const now = running(one)
   return now && /^Bash:/.test(now.text) && age(now) > 20 ? 'wait' : 'work'
 }
+/** How long someone has worked on one request. red: over 45 minutes, or the same step five times in a row. */
+function clockOf(one) {
+  const secs = age({ time: one.since })
+  return { text: secs < 60 ? '' : span(secs), level: secs > 2700 || one.same >= 5 ? 'red' : secs > 1200 ? 'amber' : '' }
+}
+/** Everyone at work whose clock is red, with the session to ask about it. */
+const slow = () => (office ?? []).filter(one => moodOf(one) !== 'idle').flatMap(one => [one, ...one.agents].filter(who => clockOf(who).level === 'red').map(who => ({ who, boss: one })))
 function sayOf(one) {
   const mood = moodOf(one)
   if (mood === 'ask') return one.waitingFor || 'waiting for you'
@@ -454,7 +461,7 @@ function drawFetches(jobs) {
     const paths = el('ul', undefined, 'paths')
     paths.append(...job.files.map(path => el('li', path)), ...(job.more ? [el('li', `and ${job.more} more`)] : []))
     return find(group('line', item({ item: `${job.thread} ${job.title}` }),
-      el('p', `${job.who || 'no agent now'} · ${new Date(job.at).toLocaleTimeString()}`, 'soft'),
+      el('p', [job.by && `by ${job.by}`, job.who || 'no agent now', new Date(job.at).toLocaleTimeString()].filter(Boolean).join(' · '), 'soft'),
       job.files.length ? paths : el('p', 'Names no files.', 'soft')), `${job.thread} ${job.title} ${job.who} ${job.files.join(' ')}`)
   }))
   if (!latest.length) at('fetches').append(el('p', 'None yet. A new pull request or claim brings its files here.', 'soft'))
@@ -533,6 +540,9 @@ const SHEETS = {
         el('pre', one.text),
         group('acts', button('Copy the question', () => copy(`${one.thread}, draft by ${one.agent}: `), `ask ${one.thread} ${one.agent}`)))),
       ...(book.drafts.length ? [el('p', `To answer, run /${COMMAND}:github-watch list in Claude Code and say post, change or drop. This page cannot approve.`, 'soft wrap')] : [el('p', 'No draft waits for you.', 'soft')])),
+      ...(slow().length ? [part(`Working for long (${slow().length})`, ...slow().map(({ who, boss }) => group('card', el('b', who.name),
+        el('p', [span(age({ time: who.since })), who.same >= 5 && `the same step ${who.same} times`, who !== boss && `in ${boss.name}`].filter(Boolean).join(' · '), 'soft'),
+        group('acts', button('Ask about it', () => { choose('office'); aim(boss.id, `${who === boss ? 'You have' : `The agent "${who.name}" has`} worked for ${span(age({ time: who.since }))}. Say in one line where it stands. Stop it if it goes round in circles.`) }, 'slow ' + (who === boss ? boss.id : boss.id + who.id))))))] : []),
       part(`Other questions (${others.length})`, ...others.map(one => group('card', item(one), el('p', one.needs, 'wrap'), el('p', `${one.session} · ${one.status}`, 'soft'),
         group('acts', button('Answer', () => { choose('office'); aim(targetFor(one.session), `About "${one.item}": `) }, 'reply ' + one.item)))),
       ...(others.length ? [] : [el('p', 'Nothing on the board needs you.', 'soft')])),
@@ -899,11 +909,12 @@ function arrange() {
   const now = Date.now()
   const wanted = new Map()
   for (const one of office) {
-    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined })
+    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined, clock: moodOf(one) === 'idle' ? undefined : clockOf(one) })
     for (const sub of one.agents) {
-      wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id })
+      wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id, clock: clockOf(sub) })
     }
   }
+  for (const [id, want] of wanted) want.job = theirs.get(id)
   // Everything that waits for the user's yes stands in line at their desk. Shown by its item, not by its session.
   for (const row of view?.rows.filter(one => one.mine) ?? []) {
     wanted.set(`${SIGN} ${row.item}`, { name: row.item.split(' ')[0], room: SIGN, mood: 'work', say: `${row.session}: ${row.status}`, boss: undefined })
@@ -996,9 +1007,12 @@ const rackX = i => Math.round(88 + (i - (racks.length - 1) / 2) * rackGap())
 const base1 = path => path.slice(path.lastIndexOf('/') + 1)
 const count = job => `${job.files.length + job.more} file${job.files.length + job.more === 1 ? '' : 's'}`
 
+let theirs = new Map()
 /** Every look brings the same jobs again; only a new, recent one is an errand. */
 function hire(jobs, names) {
   if (names.join() !== racks.join()) { racks = names; base = null }
+  // Whose work each one is on: the newest item counts.
+  theirs = new Map([...jobs].sort((a, b) => (a.at < b.at ? -1 : 1)).filter(job => job.to && job.shirt >= 0).map(job => [job.to, job]))
   for (const job of jobs) {
     const old = known.get(job.thread + job.at)
     if (old) { if (job.to) Object.assign(old, { to: job.to, who: job.who }); continue }
@@ -1100,11 +1114,13 @@ const box = (g, color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w,
 const SKIN = ['#f6d3b3', '#e8b88f', '#c98d62', '#9a6240', '#6d432c']
 const HAIR = ['#2b2430', '#5a3a28', '#8c5a2f', '#d9a441', '#b5472f', '#7a7f92', '#3f5fa8']
 const SHIRT = ['#e2674a', '#3f8f86', '#5673c9', '#d19a2e', '#8a5fb5', '#4c9a57', '#c65b86', '#4f6272']
+const PLAIN = '#c9ccd4'
+const shirtOf = job => SHIRT[job.shirt % SHIRT.length]
 
 /** One person with the feet at x, y. */
 function draw1(g, one, x, y, time) {
   const seed = one.seed
-  const skin = from(SKIN, seed, 1), hair = from(HAIR, seed, 7), shirt = from(SHIRT, seed, 53), style = Math.floor(seed / 431) % 4
+  const skin = from(SKIN, seed, 1), hair = from(HAIR, seed, 7), shirt = one.job ? shirtOf(one.job) : one.staff ? from(SHIRT, seed, 53) : PLAIN, style = Math.floor(seed / 431) % 4
   const dark = '#262433'
   const walking = one.path.length > 0
   const sitting = !walking && one.at.spot.sit
@@ -1259,6 +1275,8 @@ const gloom = () => {
   return Math.min(1, Math.max(0, Math.abs(hour - 13) - 5) / 2)
 }
 const PAD = 420
+const dayPart = date => { const h = date.getHours(); return h >= 5 && h < 12 ? 'Morning' : h >= 12 && h < 17 ? 'Afternoon' : h >= 17 && h < 20 ? 'Evening' : 'Night' }
+const LAMPS = 96  // one street lamp every so many pixels
 let base = null  // everything that never moves, drawn once per layout
 let baseGloom = 0
 
@@ -1358,6 +1376,10 @@ function drawBase() {
   box(g, '#4a4d5c', -PAD, tall + 46, base.width, 40)
   for (let x = -PAD; x < wide + PAD; x += 28) box(g, '#e8d9a0', x, tall + 65, 14, 2)
   box(g, '#c9bfae', -PAD, tall + 86, base.width, 8)
+  for (let x = -PAD + 20; x < wide + PAD; x += LAMPS) {
+    box(g, '#343748', x, tall + 24, 2, 20)
+    box(g, '#343748', x - 3, tall + 20, 8, 5)
+  }
   box(g, '#c9bfae', -34, RH + 8, 34, HALL - 16)
   box(g, '#c9bfae', -34, RH + 8, 14, RH + HALL + 30)
   for (let y = -PAD + 20; y < tall + PAD; y += 44) {
@@ -1512,6 +1534,18 @@ function paint(time) {
     for (const room of rooms.values()) { const { x, y } = place(room.slot); ctx.rect(x, y, RW, RH) }
     ctx.fill('evenodd')
   }
+  const now = new Date()
+  if (dayPart(now) === 'Afternoon') box(ctx, 'rgba(120, 72, 20, .10)', cam.x, cam.y, w / cam.z, h / cam.z)
+  // Lamps light up once it is dusk.
+  if (baseGloom > 0.15) {
+    for (let x = -PAD + 20; x < wide + PAD; x += LAMPS) {
+      const glow = ctx.createRadialGradient(x + 1, tall + 26, 2, x + 1, tall + 34, 34)
+      glow.addColorStop(0, 'rgba(255, 214, 120, .75)')
+      glow.addColorStop(1, 'rgba(255, 214, 120, 0)')
+      box(ctx, glow, x - 34, tall + 2, 70, 66)
+      box(ctx, '#ffe9a8', x - 2, tall + 21, 6, 3)
+    }
+  }
   for (const room of rooms.values()) {
     if (!room.dark) continue
     const { x, y } = place(room.slot)
@@ -1539,7 +1573,8 @@ function paint(time) {
     const name = up ? sy(one.y) + 12 : sy(one.y - 29) - 9
     const picked = one.id === aimed
     if (cam.z >= 1.5 || picked || one.id === hover) {
-      pill(one.name, x, name, { back: picked ? '#8fb8ff' : one.boss ? '#5b4a86' : '#23263acc', ink: picked ? '#141826' : '#fff', wide: Math.max(40 * cam.z - 14, picked || one.id === hover ? 150 : 0) })
+      const level = one.clock?.level
+      pill([one.clock?.text, one.name].filter(Boolean).join(' · '), x, name, { back: picked ? '#8fb8ff' : level === 'red' ? '#b3261e' : level === 'amber' ? '#f2b84b' : one.boss ? '#5b4a86' : '#23263acc', ink: picked || level === 'amber' ? '#141826' : '#fff', wide: Math.max(40 * cam.z - 14, picked || one.id === hover ? 150 : 0) })
     }
     // One bubble a room at a time, in turn; whoever needs you always shows theirs.
     const group = talkers[one.at.key] ?? []
@@ -1548,6 +1583,15 @@ function paint(time) {
       loud.push([one, x, (up ? sy(one.y - 29) : name - 11) - 10])
     }
   }
+  // Which colour is whose work, for everyone on screen now.
+  const names = new Map([...people.values()].filter(one => one.job && !one.leaving).map(one => [one.job.by, shirtOf(one.job)]))
+  const free = clear()
+  const date = new Date()
+  pill(`${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${dayPart(date)}`, free.x + free.w / 2, 16, { back: '#23263a', ink: '#fff', wide: 260, bold: true })
+  ;[...names].sort().forEach(([by, color], i) => {
+    pill(`     ${by}`, free.x + 90, 24 + i * 22, { back: '#23263a', ink: '#fff', wide: 150 })
+    box(ctx, color, free.x + 90 - ctx.measureText(cut(`     ${by}`, 150)).width / 2, 19 + i * 22, 10, 10)
+  })
   for (const [one, x, y] of loud) {
     const ask = one.mood === 'ask'
     const words = one.got?.until > Date.now() ? one.got.text : one.say || (one.mood === 'idle' && one.at.key === LOUNGE && !one.path.length && PASTIMES[one.at.spot.does]?.say)
