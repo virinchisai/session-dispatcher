@@ -365,6 +365,17 @@ const find = (node, text, mine) => {
   return node
 }
 
+// Rows the user has answered from here. They leave the line until the board is written again.
+// shortcut: kept for this page only; a reopened page shows them as waiting again.
+const ANSWERED = 'answered'
+const answered = new Set(JSON.parse(sessionStorage.getItem(ANSWERED) ?? '[]'))
+const mark_ = row => `${view.heading}\n${row.item}`
+const unanswered = () => view?.rows.filter(one => one.mine && !answered.has(mark_(one))) ?? []
+function answeredBy(text) {
+  for (const row of unanswered()) if (text.includes(`About "${row.item}": `)) answered.add(mark_(row))
+  sessionStorage.setItem(ANSWERED, JSON.stringify([...answered]))
+}
+
 const item = one => { const node = linked(one.item); node.className = 'item wrap'; return node }
 
 function draw({ view: next, note, error }) {
@@ -374,7 +385,7 @@ function draw({ view: next, note, error }) {
     return
   }
   view = next
-  at('tab-approvals').replaceChildren('Approvals', ...(view.rows.some(one => one.mine) ? [' ', el('b', view.rows.filter(one => one.mine).length)] : []))
+  at('tab-approvals').replaceChildren('Approvals', ...(unanswered().length ? [' ', el('b', unanswered().length)] : []))
   redraw(() => {
     at('state').textContent = 'Background dispatcher ' + view.status
     const press = action => () => call(action, true)
@@ -398,6 +409,7 @@ function draw({ view: next, note, error }) {
       item(one),
       el('p', one.needs, 'wrap'),
       el('p', `${one.session} · ${one.status}`, 'soft wrap'),
+      ...(answered.has(mark_(one)) ? [el('p', 'Answered, waiting for Dispatcher.', 'soft')] : []),
       group('acts',
         button('Answer', () => aim(targetFor(one.session), `About "${one.item}": `), 'answer ' + one.item),
         button('Copy', () => copy(`Board item "${one.item}" (session ${one.session}; ${one.needs}): `), 'copy ' + one.item)),
@@ -453,7 +465,7 @@ function drawRooms() {
   }))
   if (!all.length) at('sessions').append(el('p', 'No sessions are open.', 'soft'))
 
-  const asks = view?.rows.filter(one => one.mine).length ?? 0
+  const asks = unanswered().length
   const count = (n, what, hot) => { const node = el('span', undefined, hot && n ? 'hot' : ''); node.append(el('b', n), ' ' + what); return node }
   at('counts').replaceChildren(
     count(asks, 'for you', true),
@@ -944,7 +956,7 @@ function arrange() {
   }
   for (const [id, want] of wanted) want.job = theirs.get(id)
   // Everything that waits for the user's yes stands in line at their desk. Shown by its item, not by its session.
-  for (const row of view?.rows.filter(one => one.mine) ?? []) {
+  for (const row of unanswered()) {
     wanted.set(`${SIGN} ${row.item}`, { name: row.item.split(' ')[0], room: SIGN, mood: 'work', say: `${row.session}: ${row.status}`, boss: undefined })
   }
   // A project with more people than desks opens another room. Whoever has a place keeps it.
@@ -1763,6 +1775,9 @@ at('compose').onsubmit = async event => {
   const said = data?.note ?? data?.error ?? at('note').textContent
   // The text stays in the box unless the message left. By now the box may be on another session.
   if (data?.note?.startsWith('Queued')) {
+    answeredBy(text)
+    draw({ view })
+    arrange()
     if (aimed === to && at('text').value.trim() === text) at('text').value = filled = ''
     else if (drafts.get(to)?.trim() === text) drafts.delete(to)
   }
