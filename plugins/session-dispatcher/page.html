@@ -802,6 +802,7 @@ async function lookAround() {
         office = data.office
         usage = data.usage ?? {}
         team = data.team ?? []
+        yours = data.own ?? yours
         hire(data.jobs, data.racks)
         const files = JSON.stringify(data.jobs)
         if (files !== fetches) { fetches = files; redraw(() => drawFetches(data.jobs)) }
@@ -924,6 +925,8 @@ const scene = at('scene')
 const ctx = scene.getContext('2d')
 const rooms = new Map([[LOBBY, { name: 'Reception', slot: 0 }], [LOUNGE, { name: 'Break Room', slot: 1 }], [SERVERS, { name: 'Server Room', slot: 2 }], [SIGN, { name: 'Your Approvals', slot: 3 }], [SHOTS, { name: 'Screenshot Gallery', slot: 4 }]])
 const FIXED = rooms.size
+const MINE = 'My PRs & Issues'
+let yours = []  // repo#number of the user's own open work
 const people = new Map()
 const cam = { x: 0, y: 0, z: 2, moved: false }
 
@@ -1033,10 +1036,14 @@ function arrange() {
   tellNew()
   const now = Date.now()
   const wanted = new Map()
+  // Work on the user's own pull requests and issues has its own office: only when every number named is theirs.
+  const own = new Set(yours.map(thread => thread.split('#')[1]))
+  const isOwn = text => { const named = [...String(text).matchAll(/#(\d+)/g)].map(found => found[1]); return named.length > 0 && named.every(number => own.has(number)) }
+  const onMine = one => isOwn((view?.rows ?? []).filter(row => sessionOf(row.session) === one.id && !/^(done|idle)/i.test(row.status)).map(row => row.item.split(' ')[0]).join(' '))
   for (const one of office) {
-    wanted.set(one.id, { name: one.name, room: one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined, clock: moodOf(one) === 'idle' ? undefined : clockOf(one), owes: owes(one), raised: moodOf(one) === 'idle' && raises(one) })
+    wanted.set(one.id, { name: one.name, room: onMine(one) ? MINE : one.cwd, mood: moodOf(one), say: sayOf(one), boss: undefined, clock: moodOf(one) === 'idle' ? undefined : clockOf(one), owes: owes(one), raised: moodOf(one) === 'idle' && raises(one) })
     for (const sub of one.agents) {
-      wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id, clock: clockOf(sub) })
+      wanted.set(`${one.id} ${sub.id}`, { name: sub.name, room: isOwn(sub.name) ? MINE : one.cwd, mood: 'work', say: sub.last || sub.name, boss: one.id, clock: clockOf(sub) })
     }
   }
   for (const [id, want] of wanted) want.job = theirs.get(id)

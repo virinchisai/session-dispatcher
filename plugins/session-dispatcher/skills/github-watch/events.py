@@ -701,7 +701,11 @@ def mywork(folder, connect=client, feed=happened):
         if words.startswith('mentions'):  # my own comment being the last one answers the tag
             found = (one for one in found if [((last['author'] or {}).get('login')) for last in one['comments']['nodes']] != [me])
         sections.append({'title': title, 'items': [{'thread': f"{one['repository']['name']}#{one['number']}", 'title': one['title'][:120], 'url': one['url']} for one in found]})
-    held = {'at': stamp(now()), 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
+    # Every open pull request or issue the user opened, or issue assigned to them: the office seats agents on these apart.
+    mine = search(ask, f'{scope} is:open author:{me}', '...on Issue{number repository{name}} ...on PullRequest{number repository{name}}')
+    own = sorted({f"{one['repository']['name']}#{one['number']}" for one in mine}
+                 | {one['thread'] for part_ in sections if part_['title'] == 'Assigned to you' for one in part_['items']})
+    held = {'at': stamp(now()), 'own': own, 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
     os.makedirs(folder, exist_ok=True)
     write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
     return held

@@ -237,7 +237,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert [(one['what'], one['thread']) for one in ev.told(feed, ['acme/api'])] == [('pushed to fix', 'api'), ('approved', 'api#7')]
     assert [len(one['items']) for one in seen['sections']] == [1, 1, 1, 1, 0], 'a tag I answered last is left out'
     assert all('repo:acme/api is:open' in words for words in asked)
-    assert ev.mywork(folder, connect) == seen and len(asked) == 5, 'kept for ten minutes'
+    assert seen['own'] == ['api#4', 'api#6']
+    assert ev.mywork(folder, connect) == seen and len(asked) == 6, 'kept for ten minutes'
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': []}))
     assert ev.mywork(folder, lambda user: 1 / 0)['sections'] == [], 'no repositories: nothing is asked'

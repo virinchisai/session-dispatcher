@@ -408,13 +408,25 @@ async function post($: EngineInterface, { thread = '', agent = '', sum = '' }: R
   return ran.exitCode === 0 ? ran.stdout.trim() : `Not posted: ${ran.stderr.slice(-200)}`
 }
 
+/** The user's own threads, from the file My work keeps. A look that is due is started and not waited for. */
+let looking = false
+async function ownWork($: EngineInterface, state: string): Promise<string[]> {
+  const held = await $.fs.read(`${state}/work.json`).then(text => JSON.parse(String(text))).catch(() => ({}))
+  if (!looking && !(Date.now() - Date.parse(held.at) < 600_000)) {
+    looking = true
+    void $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'work'], { timeoutMs: 120_000 }).catch(() => undefined).finally(() => { looking = false })
+  }
+  return held.own ?? []
+}
+
 async function answer($: EngineInterface, request: Request) {
   try {
     // Polled while the page is in view: no note, no board reload.
     if (request.action === 'office') {
-      const seats = await office($, request.to)
       const cfg = await config($)
-      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo) }
+      const own = await ownWork($, cfg.state)
+      const seats = await office($, request.to)
+      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo), own }
     }
     // Read when one of the other tabs is open.
     if (request.action === 'desk' || request.action === 'work') {
