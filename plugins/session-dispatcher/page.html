@@ -602,8 +602,13 @@ const SHEETS = {
         desked = ''
         readDesk()
       }, 'post ' + key)
+      // The change is typed in the message box; the Dispatcher has an agent redo the draft.
+      const change = button('Ask for changes', () => {
+        choose('office')
+        aim(view.dispatcher?.id, `Change the ${one.thread ? `${one.agent} draft for ${one.thread}` : `draft in ${one.title}`}, do not post it: `)
+      }, 'change ' + one.title + key)
       return group('card', el('b', `${one.thread} ${one.title}`), el('p', `${one.agent} · ${clock(one.at)}`, 'soft'),
-        el('pre', one.post || one.text, 'wrap'), ...(one.post ? [el('p', `Approving posts this as a comment on ${one.to}.`, 'soft'), group('acts', post)] : [el('p', 'Not postable from here: approve it in the Dispatcher chat.', 'soft')]))
+        el('pre', one.post || one.text, 'wrap'), el('p', one.post ? `Approving posts this as a comment on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change))
     }), ...(book.drafts.length ? [] : [el('p', 'No drafts are waiting.', 'soft')]))]
   },
   work() {
