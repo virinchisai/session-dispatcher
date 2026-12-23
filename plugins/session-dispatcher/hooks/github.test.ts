@@ -80,5 +80,7 @@ test('files go to the agent named after the thread, or to the session that claim
 test('an agent cannot post a draft itself', () => {
   expect(isRead('python3 -I /p/hooks/post.py api#1 reviewer abc')).toBe(false)
   expect(runsPost('cd /p && python3 -I hooks/post.py api#1 reviewer abc')).toBe(true)
+  expect(runsPost('python3 -c "import events; events.post_by_hand(a, b, c)"')).toBe(true)
+  expect(runsPost('python3 -c "from events import review"')).toBe(true)
   expect(runsPost('python3 -I /p/skills/github-watch/events.py list')).toBe(false)
 })

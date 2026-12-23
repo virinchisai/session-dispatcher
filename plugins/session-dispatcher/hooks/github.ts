@@ -112,7 +112,7 @@ async function says($: EngineInterface, python: string, question: 'inside' | 'ch
   return ran.exitCode === 0 && ran.stdout.trim() === 'yes'
 }
 
-export const runsPost = (command: string) => /hooks\/post\.py|events\.post\b|\bimport post\b/.test(command)
+export const runsPost = (command: string) => /hooks\/post\.py|\bevents\.(post\w*|review|comment|as_user)\b|\bpost_by_hand\b|\bimport post\b|\bfrom events import\b/.test(command)
 
 /** The agents of github-watch can read and nothing else, whatever the permission mode. The patcher can also edit in its own checkout. */
 export function guard(on: Parameters<Register>[0], plugin: string, python: string) {
