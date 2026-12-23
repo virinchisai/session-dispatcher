@@ -1518,6 +1518,11 @@ function furniture(key, room, time) {
   ]
   if (key === SIGN) return [
     put(60, () => { box(ctx, '#2a2d3c', x + 78, y + 34, 20, 26); box(ctx, '#454a61', x + 80, y + 36, 16, 20) }),  // your chair
+    // You, in your chair behind the desk.
+    put(70, () => {
+      draw1(ctx, { seed: hash('you'), dir: 'down', path: [], at: { spot: { sit: true } }, mood: '' }, x + 88, y + 62, 1000)
+    }),
+    put(100, () => { box(ctx, '#23263a', x + 77, y + 68, 22, 10); ctx.fillStyle = '#ffd27a'; ctx.font = '600 7px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('YOU', x + 88, y + 73) }),  // the name plate
     put(80, () => {
       box(ctx, '#4a2f1e', x + 46, y + 56, 84, 24)
       box(ctx, '#a8703f', x + 47, y + 57, 82, 13)
