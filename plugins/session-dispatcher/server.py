@@ -11,8 +11,8 @@ import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = secrets.token_urlsafe(16)
-ACTIONS = ('view', 'on', 'off', 'pass', 'new', 'send', 'office', 'desk', 'work', 'study', 'shots', 'shot')
-FIELDS = {'send': ('to', 'text'), 'office': ('to',), 'study': ('to',), 'shot': ('name',)}  # what each needs in its body
+ACTIONS = ('view', 'on', 'off', 'pass', 'new', 'send', 'office', 'desk', 'work', 'post', 'study', 'shots', 'shot')
+FIELDS = {'send': ('to', 'text'), 'office': ('to',), 'study': ('to',), 'shot': ('name',), 'post': ('thread', 'agent', 'sum')}  # what each needs in its body
 MAX_BODY = 8192
 PIPE = threading.Lock()
 WAITING = {}  # request number: where its reply goes

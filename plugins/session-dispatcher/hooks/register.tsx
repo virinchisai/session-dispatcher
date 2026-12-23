@@ -28,7 +28,7 @@ type Agent = {
   waitingFor?: string
 }
 
-type Request = { action: string; to?: string; text?: string; n?: number }
+type Request = { action: string; to?: string; text?: string; n?: number; thread?: string; agent?: string; sum?: string }
 
 type Config = {
   folders: string[]
@@ -402,6 +402,12 @@ async function* lines($: EngineInterface, child: Child) {
 }
 
 /** One request from the web page. Never throws: the server waits for exactly one reply. */
+/** Posts the draft the user read on the Drafts tab and confirmed. */
+async function post($: EngineInterface, { thread = '', agent = '', sum = '' }: Request) {
+  const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'post', thread, agent, sum])
+  return ran.exitCode === 0 ? ran.stdout.trim() : `Not posted: ${ran.stderr.slice(-200)}`
+}
+
 async function answer($: EngineInterface, request: Request) {
   try {
     // Polled while the page is in view: no note, no board reload.
@@ -418,7 +424,7 @@ async function answer($: EngineInterface, request: Request) {
     }
     if (request.action !== 'view') {
       await update($, note, () => 'Working…')
-      const said = await act($, request).catch((err: unknown) => String(err))
+      const said = await (request.action === 'post' ? post($, request) : act($, request)).catch((err: unknown) => String(err))
       await update($, note, () => said)
     }
     const shown = await load($)

@@ -22,6 +22,9 @@ State is in <config dir>/<plugin name>/: config.json (repos, user, folders) is r
 import contextlib
 import datetime
 import fcntl
+import glob
+import hashlib
+import textwrap
 import json
 import os
 import re
@@ -533,6 +536,61 @@ def study(folder):
     return {'failed': why} if why else {'lesson': number, 'agent': agent}
 
 
+def sendable(text):
+    """The part of a draft that would be posted: what follows its DRAFT: line."""
+    parts = re.split(r'^[ \t]*DRAFT:[ \t]*$', text, flags=re.M)
+    return textwrap.dedent(parts[-1]).strip() if len(parts) > 1 else ''
+
+
+# The doctor reports on the watch itself and the patcher leaves a diff: neither is a comment.
+POSTABLE = ('reviewer', 'advisor', 'investigator')
+
+
+def digest(body):
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def post(folder, thread, agent, sum_, connect=None):
+    """Posts one draft as a comment, only if it is still the text the user was shown (`sum_`)."""
+    config = read(f'{folder}/config.json', {})
+    with ledger(folder) as book:  # held while posting, so a second click finds it closed
+        events = threads(book, ('draft',)).get(thread)
+        if not events or agent not in events[-1].get('drafts', []) or agent not in POSTABLE:
+            raise SystemExit(f'no draft to post for {thread}')
+        where = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:#[\w-]+)?', events[-1]['url'])
+        if not where or where[1] not in config.get('repos', []):
+            raise SystemExit(f'{thread} is not in a configured repository')
+        with open(draft_path(folder, thread, agent), encoding='utf-8') as file:
+            body = sendable(file.read())
+        if not body or digest(body) != sum_:
+            raise SystemExit('the draft changed since it was shown: read it again')
+        unsure = False
+        try:
+            (connect or comment)(config.get('user', ''), where[1], where[2], body)
+        except subprocess.TimeoutExpired:  # GitHub may have taken it: never offer it again
+            unsure = True
+        log(book, thread, 'posted', agent=agent, **({'note': 'timed out, check the thread'} if unsure else {}))
+        for event in events:
+            left = [one for one in event.get('drafts', []) if one != agent]
+            event.update(state='draft' if left else 'posted', changed=stamp(now()), drafts=left)
+            if not left:
+                event.pop('drafts')
+    if unsure:
+        raise SystemExit('it may have been posted: check the thread')
+
+
+def comment(user, repo, number, body):
+    gh, env = find_gh(), dict(os.environ)
+    if user:  # without a token gh would post as whichever account is active
+        token = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, timeout=30)
+        if token.returncode or not token.stdout.strip():
+            raise SystemExit(f'not posted: no GitHub token for {user}')
+        env['GH_TOKEN'] = token.stdout.strip()
+    ran = subprocess.run([gh, 'api', f'repos/{repo}/issues/{number}/comments', '-F', 'body=@-'], input=body, capture_output=True, text=True, env=env, timeout=60)
+    if ran.returncode:
+        raise SystemExit(f'not posted: {ran.stderr.strip()[:200]}')
+
+
 def desk(folder):
     book = read(f'{folder}/events.json', {'events': {}})
     drafts, trouble = [], []
@@ -540,9 +598,17 @@ def desk(folder):
         for agent in events[-1].get('drafts', []):
             try:
                 with open(draft_path(folder, thread, agent), encoding='utf-8') as file:
-                    drafts.append({'thread': thread, 'title': events[-1]['title'], 'url': events[-1]['url'], 'agent': agent, 'at': events[-1]['changed'], 'text': file.read(20000)})
+                    drafts.append({'thread': thread, 'title': events[-1]['title'], 'url': events[-1]['url'], 'agent': agent, 'at': events[-1]['changed'], 'text': (text := file.read(20000)),
+                                   'post': sendable(text) if agent in POSTABLE else '', 'sum': digest(sendable(text))})
             except FileNotFoundError:
                 trouble.append(f'{thread}: the draft of {agent} is missing')
+    # Drafts written by hand (no thread and agent) are shown to read, never posted from the page.
+    ours = {os.path.basename(draft_path(folder, one['thread'], one['agent'])) for one in drafts}
+    for path in sorted(glob.glob(f'{folder}/drafts/*.md'), key=os.path.getmtime, reverse=True)[:20]:
+        name = os.path.basename(path)
+        if name not in ours and not any(name.endswith(f'-{agent}.md') for agent in AGENTS):
+            with open(path, encoding='utf-8', errors='replace') as file:
+                drafts.append({'thread': '', 'title': name, 'url': '', 'agent': 'file', 'at': stamp(datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc)), 'text': file.read(20000), 'post': '', 'sum': ''})
     runs = [one for one in book.get('log', []) if one['what'] == 'draft']
     ends = [one for one in book.get('log', []) if one['what'] in ('posted', 'dropped')]
     costs = []
@@ -678,6 +744,9 @@ def main(args):
         print(front(folder))
     elif command == 'work':
         print(json.dumps(mywork(folder), ensure_ascii=False))
+    elif command == 'post' and len(rest) == 3:
+        post(folder, *rest)
+        print(f'Posted on {rest[0]}.')
     elif command == 'desk':
         print(json.dumps(desk(folder), ensure_ascii=False))
     elif command == 'list':

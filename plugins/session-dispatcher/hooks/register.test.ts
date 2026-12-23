@@ -168,6 +168,13 @@ test('with no pane the command answers the link and the board', ON, async ($, on
   expect(ran.text.includes('api#7')).toBe(true)
 })
 
+test('approving a draft runs post with exactly what the page showed', ON, async ($, on) => {
+  const w = world($, on, { agents: SESSIONS, requests: [{ action: 'post', thread: 'api#1', agent: 'advisor', sum: 'abc' }] })
+  await w.command()
+  await settle()
+  expect(w.calls.find(argv => argv.includes('post'))?.slice(-4)).toEqual(['post', 'api#1', 'advisor', 'abc'])
+})
+
 test('a message reaches a listed session, marked as no approval; others are refused', ON, async ($, on) => {
   const w = world($, on, {
     agents: SESSIONS,

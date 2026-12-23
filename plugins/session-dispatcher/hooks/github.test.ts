@@ -76,3 +76,7 @@ test('files go to the agent named after the thread, or to the session that claim
   expect(match(known, claims, seats).map(one => [one.by, one.shirt])).toEqual([['bob', 1], ['', -1]])
   expect(match('{', claims, seats)).toEqual([])
 })
+
+test('an agent cannot post a draft itself', () => {
+  expect(isRead('python3 -I /p/skills/github-watch/events.py post api#1 reviewer abc')).toBe(false)
+})

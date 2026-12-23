@@ -237,4 +237,41 @@ with tempfile.TemporaryDirectory() as folder:
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': []}))
     assert ev.mywork(folder, lambda user: 1 / 0)['sections'] == [], 'no repositories: nothing is asked'
+with tempfile.TemporaryDirectory() as folder:
+    ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
+    one = {'thread': 'api#1', 'kind': 'comment', 'agent': 'advisor', 'state': 'draft', 'drafts': ['advisor'], 'changed': '2026-01-01T00:00:00Z', 'title': 'T', 'url': 'https://github.com/acme/api/issues/1'}
+    ev.write(f'{folder}/events.json', json.dumps({'events': {'a': one}}))
+    os.makedirs(f'{folder}/drafts')
+    ev.write(ev.draft_path(folder, 'api#1', 'advisor'), 'note to me\nDRAFT:\n    Looks right.\n')
+    shown = ev.desk(folder)['drafts'][0]
+    assert shown['post'] == 'Looks right.'
+    sent = []
+    send = lambda *args: sent.append(args)
+    try:
+        ev.post(folder, 'api#1', 'advisor', 'old', send)
+    except SystemExit:
+        pass
+    assert not sent, 'a changed draft is not posted'
+    ev.post(folder, 'api#1', 'advisor', shown['sum'], send)
+    assert sent == [('', 'acme/api', '1', 'Looks right.')] and not ev.desk(folder)['drafts']
+    try:
+        ev.post(folder, 'api#1', 'advisor', shown['sum'], send)
+    except SystemExit:
+        pass
+    assert len(sent) == 1, 'never twice'
+    ev.write(f'{folder}/drafts/by-hand.md', 'hello')
+    assert [(one['agent'], one['post']) for one in ev.desk(folder)['drafts']] == [('file', '')], 'shown, never posted'
+    os.remove(f'{folder}/drafts/by-hand.md')
+    ev.write(f'{folder}/events.json', json.dumps({'events': {'a': {**one, 'drafts': ['patcher', 'advisor']}}}))
+    ev.write(ev.draft_path(folder, 'api#1', 'patcher'), 'diff')
+
+    def slow(*args):
+        raise subprocess.TimeoutExpired('gh', 60)
+
+    try:
+        ev.post(folder, 'api#1', 'advisor', shown['sum'], slow)
+        raise AssertionError('a timeout is reported')
+    except SystemExit as err:
+        assert 'may have been posted' in str(err)
+    assert [one['agent'] for one in ev.desk(folder)['drafts']] == ['patcher'], 'the other draft stays, the sent one is not offered again'
 print('events.py ok')

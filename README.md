@@ -137,6 +137,7 @@ If you name one of your own windows `Dispatcher` and run `/session-dispatcher:di
   including any secret typed inline in one.
 - The page can fetch files from your screenshot folder only, and only ones named like a screenshot.
 - Messages sent from the page are not approvals. Sessions are told to stop at a draft.
+- The Drafts tab is the one place the page writes to GitHub: Approve, then Confirm, posts the shown draft as a comment from the configured account. Changed text is refused.
 - The dispatcher reads text from GitHub that others can write. In `default` mode it waits for your approval
   (`claude attach <id>`, id from `claude agents`). `auto` runs unattended: choose it only for repositories where
   you trust everyone who can write there.
