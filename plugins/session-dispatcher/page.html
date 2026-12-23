@@ -148,6 +148,7 @@
   <button id="menu" type="button" aria-expanded="false" aria-controls="list">Rooms</button>
   <nav id="tabs" role="tablist" aria-label="Views">
     <button type="button" role="tab" id="tab-office" aria-controls="stage" aria-selected="true">Office</button>
+    <button type="button" role="tab" id="tab-work" aria-controls="sheet" aria-selected="false" tabindex="-1">My work</button>
     <button type="button" role="tab" id="tab-approvals" aria-controls="sheet" aria-selected="false" tabindex="-1">Approvals</button>
     <button type="button" role="tab" id="tab-learning" aria-controls="sheet" aria-selected="false" tabindex="-1">Learning</button>
     <button type="button" role="tab" id="tab-costs" aria-controls="sheet" aria-selected="false" tabindex="-1">Costs</button>
@@ -570,7 +571,20 @@ const table = (heads, rows) => {
   return group('scroll', node)
 }
 const tokens = n => (n == null ? 'not known' : n.toLocaleString())
+/** A free session first; otherwise the dispatcher. The message is only typed, the user sends it. */
+function giveTo(one) {
+  const free = sessions().find(session => moodOf(session) === 'idle' && session.id !== view.dispatcher?.id)
+  choose('office')
+  aim(free?.id ?? view.dispatcher?.id, `Work on ${one.thread} "${one.title}" (${one.url}). Draft only: do not push, post or merge without my OK in your session.`)
+}
+let mywork = null
 const SHEETS = {
+  work() {
+    return [el('p', `Read from GitHub ${clock(mywork.at)}. It is read again after ten minutes.`, 'soft'),
+      ...mywork.sections.map(({ title, items }) => part(`${title} (${items.length})`, ...items.slice(0, 30).map(one => group('card',
+        Object.assign(el('a', `${one.thread} ${one.title}`, 'item wrap'), { href: /^https:/.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }), group('acts', button('Give to a free session', () => giveTo(one), 'give ' + title + one.thread)))),
+      ...(items.length ? [] : [el('p', 'Nothing.', 'soft')])))]
+  },
   approvals() {
     // A draft is on the board too: show it once, with its text.
     const others = view?.rows.filter(one => one.mine && !book.drafts.some(draft => one.item.startsWith(draft.thread + ' '))) ?? []
@@ -682,7 +696,7 @@ async function readShots() {
   }
 }
 
-const ready = () => (tab === 'shots' ? shots : book)
+const ready = () => (tab === 'shots' ? shots : tab === 'work' ? mywork : book)
 function drawSheet() {
   if (tab === 'office' || !ready()) return
   const top = at('sheet').scrollTop
@@ -694,12 +708,13 @@ async function readDesk() {
   if (tab === 'shots') return readShots()
   if (tab === 'office') return
   try {
-    const data = await post('desk')
+    const data = await post(tab === 'work' ? 'work' : 'desk')
     if (data.error) throw new Error(data.error)
     const now = JSON.stringify([tab, data.desk, view?.rows])
     if (now === desked) return  // nothing new: keep any selected text
     desked = now
-    book = data.desk
+    if (data.work) mywork = data.work
+    else book = data.desk
     if (tab !== 'shots') drawSheet()
   } catch (err) {
     at('note').textContent = lost(err)

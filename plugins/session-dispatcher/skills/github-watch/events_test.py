@@ -218,4 +218,20 @@ with tempfile.TemporaryDirectory() as folder:
         both = list(pool.map(lambda _: ev.study(folder), range(2)))
     assert sorted(len(one) for one in both) == [1, 2] and len(runs()) == 3, 'two at once: one runs'
     assert '3 of 3' in ev.study(folder)['skipped']
+with tempfile.TemporaryDirectory() as folder:
+    ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
+    asked = []
+
+    def connect(user):
+        def ask(query, variables):
+            asked.append(variables['q'])
+            last = 'me' if len(asked) % 2 else 'ann'
+            node = {'number': len(asked), 'title': 'T', 'url': 'u', 'repository': {'name': 'api'}, 'comments': {'nodes': [{'author': {'login': last}}]}}
+            return {'search': {'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': [node]}}
+        return ask, 'me'
+
+    seen = ev.mywork(folder, connect)
+    assert [len(one['items']) for one in seen['sections']] == [1, 1, 1, 1, 0], 'a tag I answered last is left out'
+    assert all('repo:acme/api is:open' in words for words in asked)
+    assert ev.mywork(folder, connect) == seen and len(asked) == 5, 'kept for ten minutes'
 print('events.py ok')

@@ -411,10 +411,10 @@ async function answer($: EngineInterface, request: Request) {
       return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo) }
     }
     // Read when one of the other tabs is open.
-    if (request.action === 'desk') {
-      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'desk'])
+    if (request.action === 'desk' || request.action === 'work') {
+      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, request.action])
       if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
-      return { desk: JSON.parse(ran.stdout) }
+      return request.action === 'work' ? { work: JSON.parse(ran.stdout) } : { desk: JSON.parse(ran.stdout) }
     }
     if (request.action !== 'view') {
       await update($, note, () => 'Working…')

@@ -566,6 +566,38 @@ def desk(folder):
             'log': book.get('log', [])[-100:][::-1], 'scanned': book.get('scanned', '')}
 
 
+# What waits on the user, asked for when the My work tab is read. `me` in a search is the login.
+MINE = (
+    ('Changes asked on your pull requests', 'is:pr author:{me} review:changes_requested'),
+    ('Checks failing on your pull requests', 'is:pr author:{me} status:failure'),
+    ('Waiting for your review', 'is:pr review-requested:{me}'),
+    ('Assigned to you', 'is:issue assignee:{me}'),
+    ('You are tagged and have not answered', 'mentions:{me}'),
+)
+FRESH = datetime.timedelta(minutes=10)
+
+
+def mywork(folder, connect=client):
+    """{at, sections}: open threads that wait on the user. Kept ten minutes, so the page does not use up the API limit."""
+    held = read(f'{folder}/work.json', {})
+    if held.get('at') and now() - when(held['at']) < FRESH:
+        return held
+    config = read(f'{folder}/config.json', {})
+    ask, me = connect(config.get('user', ''))
+    scope = ' '.join(f'repo:{repo}' for repo in config['repos'])
+    part = 'number title url repository{name} comments(last:1){nodes{author{login}}}'
+    sections = []
+    for title, words in MINE:
+        found = search(ask, f'{scope} is:open sort:updated-desc {words.format(me=me)}', f'...on Issue{{{part}}} ...on PullRequest{{{part}}}')
+        if words.startswith('mentions'):  # my own comment being the last one answers the tag
+            found = (one for one in found if [((last['author'] or {}).get('login')) for last in one['comments']['nodes']] != [me])
+        sections.append({'title': title, 'items': [{'thread': f"{one['repository']['name']}#{one['number']}", 'title': one['title'][:120], 'url': one['url']} for one in found]})
+    held = {'at': stamp(now()), 'sections': sections}
+    os.makedirs(folder, exist_ok=True)
+    write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
+    return held
+
+
 def front(folder):
     """The office's records in short: sessions, board, drafts, trouble and the latest log lines."""
     config, book, shown = read(f'{folder}/config.json', {}), read(f'{folder}/events.json', {'events': {}}), desk(folder)
@@ -642,6 +674,8 @@ def main(args):
             book['study'] = rest[0]
     elif command == 'front':
         print(front(folder))
+    elif command == 'work':
+        print(json.dumps(mywork(folder), ensure_ascii=False))
     elif command == 'desk':
         print(json.dumps(desk(folder), ensure_ascii=False))
     elif command == 'list':
