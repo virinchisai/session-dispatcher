@@ -230,7 +230,11 @@ with tempfile.TemporaryDirectory() as folder:
             return {'search': {'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': [node]}}
         return ask, 'me'
 
-    seen = ev.mywork(folder, connect)
+    seen = ev.mywork(folder, connect, lambda *args: [])
+    feed = [{'type': 'PushEvent', 'repo': {'name': 'acme/api'}, 'payload': {'ref': 'refs/heads/fix'}, 'created_at': 'T'},
+            {'type': 'PullRequestReviewEvent', 'repo': {'name': 'acme/api'}, 'payload': {'review': {'state': 'APPROVED', 'html_url': 'h'}, 'pull_request': {'number': 7}}, 'created_at': 'T'},
+            {'type': 'PushEvent', 'repo': {'name': 'other/repo'}, 'payload': {}, 'created_at': 'T'}]
+    assert [(one['what'], one['thread']) for one in ev.told(feed, ['acme/api'])] == [('pushed to fix', 'api'), ('approved', 'api#7')]
     assert [len(one['items']) for one in seen['sections']] == [1, 1, 1, 1, 0], 'a tag I answered last is left out'
     assert all('repo:acme/api is:open' in words for words in asked)
     assert ev.mywork(folder, connect) == seen and len(asked) == 5, 'kept for ten minutes'

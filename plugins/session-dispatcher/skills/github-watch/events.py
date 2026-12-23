@@ -652,7 +652,39 @@ MINE = (
 FRESH = datetime.timedelta(minutes=10)
 
 
-def mywork(folder, connect=client):
+def happened(user, me, repos):
+    """What `me` did lately in the configured repositories, newest first, from GitHub's last 100 events."""
+    gh, env = find_gh(), dict(os.environ)
+    if user:
+        env['GH_TOKEN'] = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, timeout=30).stdout.strip()
+    ran = subprocess.run([gh, 'api', f'users/{me}/events?per_page=100'], capture_output=True, text=True, env=env, timeout=60)
+    return told(json.loads(ran.stdout), repos) if ran.returncode == 0 else []
+
+
+def told(feed, repos):
+    done = []
+    for one in feed:
+        repo, data = one['repo']['name'], one['payload']
+        if repo not in repos:
+            continue
+        kind, thing = one['type'], data.get('pull_request') or data.get('issue') or {}
+        number = thing.get('number') or data.get('number')
+        if kind == 'PushEvent':
+            what = f"pushed to {data.get('ref', '').removeprefix('refs/heads/')}"
+        elif kind == 'PullRequestReviewEvent':
+            what = {'approved': 'approved', 'changes_requested': 'asked for changes on'}.get(data['review']['state'].lower(), 'reviewed')
+        elif kind in ('IssueCommentEvent', 'PullRequestReviewCommentEvent'):
+            what = 'commented on'
+        elif kind in ('PullRequestEvent', 'IssuesEvent'):
+            what = data.get('action', 'changed')
+        else:
+            continue
+        link = (data.get('comment') or data.get('review') or thing).get('html_url') or f'https://github.com/{repo}' + (f'/issues/{number}' if number else '')
+        done.append({'at': one['created_at'], 'what': what, 'thread': f"{repo.split('/')[1]}{f'#{number}' if number else ''}", 'url': link})
+    return done
+
+
+def mywork(folder, connect=client, feed=happened):
     """{at, sections}: open threads that wait on the user. Kept ten minutes, so the page does not use up the API limit."""
     held = read(f'{folder}/work.json', {})
     if held.get('at') and now() - when(held['at']) < FRESH:
@@ -669,7 +701,7 @@ def mywork(folder, connect=client):
         if words.startswith('mentions'):  # my own comment being the last one answers the tag
             found = (one for one in found if [((last['author'] or {}).get('login')) for last in one['comments']['nodes']] != [me])
         sections.append({'title': title, 'items': [{'thread': f"{one['repository']['name']}#{one['number']}", 'title': one['title'][:120], 'url': one['url']} for one in found]})
-    held = {'at': stamp(now()), 'sections': sections}
+    held = {'at': stamp(now()), 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
     os.makedirs(folder, exist_ok=True)
     write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
     return held

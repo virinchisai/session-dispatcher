@@ -660,7 +660,9 @@ const SHEETS = {
       one.first == null ? 'after 10 runs' : `${span(one.first)}, ${span(one.last)}`])) : el('p', 'No agent has finished a task yet.', 'soft')),
     ...(book.runs.length ? [part('Latest runs', table(['Thread', 'Agent', 'When', 'Time', 'Tokens'], book.runs.map(one => [one.thread, one.agent, clock(one.at), span(one.seconds), tokens(one.tokens)])))] : []),
   ],
-  timeline: () => [part('What happened', ...book.log.map(one => group('log', el('time', clock(one.at)), el('b', one.thread),
+  timeline: () => [part('What you did on GitHub', ...(mywork?.done ?? []).map(one => group('log', el('time', clock(one.at)),
+    Object.assign(el('a', `${one.what} ${one.thread}`, 'item wrap'), { href: /^https:\/\/github\.com\//.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }))),
+    ...(mywork?.done?.length ? [] : [el('p', 'Nothing read yet.', 'soft')])), part('What the office did', ...book.log.map(one => group('log', el('time', clock(one.at)), el('b', one.thread),
     el('span', [one.what === 'draft' ? `draft by ${one.agent}` : one.what, one.changed && 'after your changes', one.what === 'draft' && span(one.seconds), one.note].filter(Boolean).join(' · ')))),
   el('p', book.scanned ? `Last look at GitHub: ${clock(book.scanned)}` : 'The GitHub watch has not run yet.', 'soft'))],
 }
@@ -735,9 +737,10 @@ async function readDesk() {
   if (tab === 'shots') return readShots()
   if (tab === 'office') return
   try {
+    if (tab === 'timeline') mywork = (await post('work')).work ?? mywork
     const data = await post(tab === 'work' ? 'work' : 'desk')
     if (data.error) throw new Error(data.error)
-    const now = JSON.stringify([tab, data.desk, view?.rows])
+    const now = JSON.stringify([tab, data.desk, view?.rows, mywork?.at])
     if (now === desked) return  // nothing new: keep any selected text
     desked = now
     if (data.work) mywork = data.work
