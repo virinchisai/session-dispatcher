@@ -158,6 +158,7 @@
     <button type="button" role="tab" id="tab-posted" aria-controls="sheet" aria-selected="false" tabindex="-1">Posted</button>
   </nav>
   <p id="note" role="status"></p>
+  <p id="limits" class="soft" style="white-space: pre-line"></p>
 </header>
 <section id="sheet" role="tabpanel" tabindex="0" hidden></section>
 <main id="stage">
@@ -801,6 +802,8 @@ async function lookAround() {
         if (failed) { failed = false; at('note').textContent = '' }
         office = data.office
         usage = data.usage ?? {}
+        at('limits').textContent = Object.entries(usage.accounts ?? {}).map(([name, one]) =>
+          `${name}: session ${Math.round(one.five_hour ?? 0)}%, week ${Math.round(one.seven_day ?? 0)}% (${clock(one.at)})`).join('\n')
         team = data.team ?? []
         yours = data.own ?? yours
         hire(data.jobs, data.racks)

@@ -148,10 +148,15 @@ export async function newEvents($: EngineInterface, python: string): Promise<num
   return said.ping ? (said.new ?? 0) : 0
 }
 
-/** The last reading of the account's limits, from whichever project session measured last. */
+/** The last reading of the account's limits: the newest at the top, and one for each account and app in `accounts`. */
 export async function noteUsage($: EngineInterface, state: string, limits: readonly { kind: string; percentUsed: number }[]) {
   const used = Object.fromEntries(limits.map(one => [one.kind, one.percentUsed]))
-  await $.fs.write(`${state}/usage.json`, JSON.stringify({ ...used, at: new Date(await $.clock.now()).toISOString().replace(/\.\d+/, '') }))
+  const at = new Date(await $.clock.now()).toISOString().replace(/\.\d+/, '')
+  const app = String((await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => '')) ?? '')
+  const who = await $.session.identity().then(one => one.email ?? one.accountId?.slice(0, 8) ?? one.kind ?? 'unknown account').catch(() => 'unknown account')
+  const name = `${app.includes('vscode') ? 'VS Code' : app.includes('desktop') ? 'Claude app' : 'Terminal'} · ${who.split('@')[0]}`
+  const held = await $.fs.read(`${state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({}))
+  await $.fs.write(`${state}/usage.json`, JSON.stringify({ ...used, at, accounts: { ...held?.accounts, [name]: { ...used, at } } }))
 }
 
 /** Lets one free agent study. events.py holds the limits, so several open sessions cannot exceed them together. */
