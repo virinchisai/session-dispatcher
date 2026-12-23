@@ -1,6 +1,6 @@
 {
   "name": "session-dispatcher",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing, on a local web page",
   "license": "MIT",
   "types": "./types/index.d.ts",

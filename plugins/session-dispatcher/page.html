@@ -309,6 +309,19 @@ function clockOf(one) {
 }
 /** Everyone at work whose clock is red, with the session to ask about it. */
 const slow = () => (office ?? []).filter(one => moodOf(one) !== 'idle').flatMap(one => [one, ...one.agents].filter(who => clockOf(who).level === 'red').map(who => ({ who, boss: one })))
+/** What two or more wrote to in the last half hour, with their names. */
+function overlaps() {
+  const by = new Map()
+  for (const one of office ?? []) {
+    for (const who of [one, ...one.agents]) {
+      for (const { what, at } of who.touched ?? []) {
+        if (age({ time: at }) > 1800) continue
+        by.set(what, (by.get(what) ?? new Map()).set(who === one ? one.id : one.id + who.id, { name: who.name, boss: one }))
+      }
+    }
+  }
+  return [...by].filter(([, who]) => who.size > 1).map(([what, who]) => ({ what, who: [...who.values()] }))
+}
 function sayOf(one) {
   const mood = moodOf(one)
   if (mood === 'ask') return one.waitingFor || 'waiting for you'
@@ -543,6 +556,9 @@ const SHEETS = {
       ...(slow().length ? [part(`Working for long (${slow().length})`, ...slow().map(({ who, boss }) => group('card', el('b', who.name),
         el('p', [span(age({ time: who.since })), who.same >= 5 && `the same step ${who.same} times`, who !== boss && `in ${boss.name}`].filter(Boolean).join(' · '), 'soft'),
         group('acts', button('Ask about it', () => { choose('office'); aim(boss.id, `${who === boss ? 'You have' : `The agent "${who.name}" has`} worked for ${span(age({ time: who.since }))}. Say in one line where it stands. Stop it if it goes round in circles.`) }, 'slow ' + (who === boss ? boss.id : boss.id + who.id))))))] : []),
+      ...(overlaps().length ? [part(`Two on one thing (${overlaps().length})`, ...overlaps().map(({ what, who }) => group('card', el('b', what.split('/').pop()),
+        el('p', who.map(one => one.name).join(' and '), 'soft'),
+        group('acts', ...who.map(({ boss }) => button(`Ask ${boss.name}`, () => { choose('office'); aim(boss.id, `Another is also working on ${what}. Say in one line what you are doing with it, and do not post or push it until I say which of you does.`) }, 'two ' + what + boss.id))))))] : []),
       part(`Other questions (${others.length})`, ...others.map(one => group('card', item(one), el('p', one.needs, 'wrap'), el('p', `${one.session} · ${one.status}`, 'soft'),
         group('acts', button('Answer', () => { choose('office'); aim(targetFor(one.session), `About "${one.item}": `) }, 'reply ' + one.item)))),
       ...(others.length ? [] : [el('p', 'Nothing on the board needs you.', 'soft')])),
@@ -903,9 +919,19 @@ function send(one, to, box = 0) {
 }
 
 let opened = false  // the first look finds everyone in place; later ones arrive by elevator
+/** One quiet notice for each new wait and each new overlap, where the browser allows notices. */
+let told
+function tellNew() {
+  const now = new Set([...office.filter(one => moodOf(one) === 'ask').map(one => `${one.name} is waiting for you`), ...overlaps().map(one => `Two are on ${one.what.split('/').pop()}`)])
+  if (told && window.Notification?.permission === 'granted') for (const text of now) if (!told.has(text)) new Notification(text, { silent: true })
+  told = now
+}
+addEventListener('click', () => { if (window.Notification?.permission === 'default') Notification.requestPermission() }, { once: true })
+
 /** Brings rooms and people in line with the latest look at the sessions. Someone walking is left to finish. */
 function arrange() {
   if (!office) return
+  tellNew()
   const now = Date.now()
   const wanted = new Map()
   for (const one of office) {

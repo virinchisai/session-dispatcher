@@ -275,7 +275,12 @@ const sessionsOf = (cfg: Config, all: Agent[]) =>
 function pace(all: Step[]) {
   const tools = all.filter(one => one.kind === 'tool')
   const other = tools.findLastIndex(one => one.text !== tools.at(-1)?.text)
-  return { since: (all.findLast(one => one.kind === 'prompt') ?? all[0])?.time ?? '', same: tools.length - 1 - other }
+  // Files it edited and threads it wrote to: the page warns when two have one in common.
+  const touched = tools.flatMap(one => {
+    const what = /^(?:Edit|Write): (\/\S+)/.exec(one.text)?.[1] ?? /\bgh (?:pr|issue) (?:comment|review|merge|close) (\d+)/.exec(one.text)?.[1]?.replace(/^/, '#')
+    return what ? [{ what, at: one.time }] : []
+  })
+  return { since: (all.findLast(one => one.kind === 'prompt') ?? all[0])?.time ?? '', same: tools.length - 1 - other, touched }
 }
 
 async function office($: EngineInterface, to = '') {
@@ -287,7 +292,7 @@ async function office($: EngineInterface, to = '') {
   return Promise.all(
     seated.map(async one => {
       const [path] = await find(cfg.projects, '-maxdepth', '2', '-name', `${one.id}.jsonl`)
-      if (!path) return { ...one, steps: [], agents: [], since: '', same: 0 }
+      if (!path) return { ...one, steps: [], agents: [], since: '', same: 0, touched: [] }
       // A subagent writes its own file; one touched in the last two minutes counts as active.
       const busy = await find(`${path.slice(0, -'.jsonl'.length)}/subagents`, '-name', 'agent-*.jsonl', '-mmin', '-2')
       const helpers = await Promise.all(
