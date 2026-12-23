@@ -1,0 +1,19 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -I plugins/session-dispatcher/hooks/files_test.py
+      - run: python -I plugins/session-dispatcher/server_test.py
+      - run: python -I plugins/session-dispatcher/skills/github-watch/events_test.py

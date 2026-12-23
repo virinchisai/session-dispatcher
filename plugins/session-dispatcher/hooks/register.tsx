@@ -52,16 +52,26 @@ const list = (value: unknown) =>
     .map(part => part.trim())
     .filter(Boolean)
 
+const windows = async ($: EngineInterface) => (await $.env.get('OS')) === 'Windows_NT'
+
+/** Windows paths compare with either slash, in any case. */
+const flat = (path: string) => {
+  const slashed = path.replaceAll('\\', '/')
+  return /^[a-z]:/i.test(slashed) ? slashed.toLowerCase() : slashed
+}
+
 async function config($: EngineInterface): Promise<Config> {
-  const home = (await $.env.get('HOME')) ?? ''
+  const win = await windows($)
+  const home = (win ? await $.env.get('USERPROFILE') : await $.env.get('HOME')) ?? ''
   const claudeDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
   let claude = String(options.claudePath ?? '').trim()
   if (!claude) {
     const local = `${home}/.local/bin/claude`
-    claude = (await $.process.run(['/bin/test', '-x', local])).exitCode === 0 ? local : 'claude'
+    const found = win ? await $.fs.exists(`${local}.exe`) : (await $.process.run(['/bin/test', '-x', local])).exitCode === 0
+    claude = found ? (win ? `${local}.exe` : local) : 'claude'
   }
   return {
-    folders: list(options.folders).map(one => one.replace(/^~(?=\/|$)/, home).replace(/(?<=.)\/+$/, '')),
+    folders: list(options.folders).map(one => one.replace(/^~(?=[\\/]|$)/, home).replace(/(?<=.)[\\/]+$/, '')),
     repos: list(options.repos),
     user: String(options.githubUser ?? '').trim(),
     watch: options.watch === true || options.watch === 'true',
@@ -75,7 +85,7 @@ async function config($: EngineInterface): Promise<Config> {
 }
 
 const within = (folders: string[], cwd: string) =>
-  folders.some(folder => cwd === folder || cwd.startsWith(`${folder}/`))
+  folders.some(folder => flat(cwd) === flat(folder) || flat(cwd).startsWith(`${flat(folder)}/`))
 
 /** The bundled skill reads this: it cannot see the plugin's options. */
 async function share($: EngineInterface, cfg: Config) {
@@ -188,6 +198,7 @@ async function openSession($: EngineInterface): Promise<string> {
   const cfg = await config($)
   const [folder] = cfg.folders
   if (!folder) return NOT_CONFIGURED
+  if (await windows($)) return 'New session is macOS only. Open one yourself in a project folder.'
   const name = `worker-${Math.floor((await $.clock.now()) / 1000) % 100_000}`
   // Folder and path are passed as arguments and quoted by AppleScript, never spliced into the script.
   const script = [
@@ -267,7 +278,7 @@ const sessionsOf = (cfg: Config, all: Agent[]) =>
       name: a.name ?? '(unnamed)',
       status: a.status ?? a.state ?? '?',
       waitingFor: a.waitingFor ?? '',
-      cwd: a.cwd ?? '',
+      cwd: (a.cwd ?? '').replaceAll('\\', '/'), // the page names rooms by the last part
     }))
 
 /** What every listed session, and its subagents, are doing now. The one the page has open (`to`) comes with more steps. */
@@ -277,18 +288,22 @@ function pace(all: Step[]) {
   const other = tools.findLastIndex(one => one.text !== tools.at(-1)?.text)
   // Files it edited and threads it wrote to: the page warns when two have one in common.
   const touched = tools.flatMap(one => {
-    const what = /^(?:Edit|Write): (\/\S+)/.exec(one.text)?.[1] ?? /\bgh (?:pr|issue) (?:comment|review|merge|close) (\d+)/.exec(one.text)?.[1]?.replace(/^/, '#')
+    const what = /^(?:Edit|Write): ((?:\/|[A-Za-z]:[\\/])\S+)/.exec(one.text)?.[1] ?? /\bgh (?:pr|issue) (?:comment|review|merge|close) (\d+)/.exec(one.text)?.[1]?.replace(/^/, '#')
     return what ? [{ what, at: one.time }] : []
   })
   return { since: (all.findLast(one => one.kind === 'prompt') ?? all[0])?.time ?? '', same: tools.length - 1 - other, touched }
 }
 
+/** find, tail and head, which Windows does not have. */
+const unix = async ($: EngineInterface, argv: string[]) =>
+  $.process.run((await windows($)) ? ['python3', '-I', `${$.plugin.root}/hooks/files.py`, ...argv] : argv)
+
 async function office($: EngineInterface, to = '') {
   const cfg = await config($)
   const seated = sessionsOf(cfg, await agents($)).filter(one => one.id !== '')
   const find = async (...args: string[]) =>
-    (await $.process.run(['find', ...args])).stdout.split('\n').filter(Boolean)
-  const tail = async (path: string) => (await $.process.run(['tail', '-c', '262144', path])).stdout
+    (await unix($, ['find', ...args])).stdout.split('\n').filter(Boolean)
+  const tail = async (path: string) => (await unix($, ['tail', '-c', '262144', path])).stdout
   return Promise.all(
     seated.map(async one => {
       const [path] = await find(cfg.projects, '-maxdepth', '2', '-name', `${one.id}.jsonl`)
@@ -302,7 +317,7 @@ async function office($: EngineInterface, to = '') {
             () => ({}),
           )
           const all = steps(await tail(file))
-          const first = steps((await $.process.run(['head', '-n', '1', file])).stdout)
+          const first = steps((await unix($, ['head', '-n', '1', file])).stdout)
           return { id: file.slice(file.lastIndexOf('/') + 1), name: short(meta.description ?? meta.agentType ?? 'subagent'), last: all.at(-1)?.text ?? '', ...pace([...first, ...all.filter(step => step.kind === 'tool')]) }
         }),
       )
@@ -371,7 +386,7 @@ async function load($: EngineInterface): Promise<View> {
       .filter(claim => claim.status !== 'done' && claim.status !== 'dropped'),
     setup: cfg.folders.length > 0 ? '' : NOT_CONFIGURED,
     repos: cfg.repos,
-    canOpen: cfg.folders.length > 0 && (await $.process.run(['/bin/test', '-x', '/usr/bin/osascript'])).exitCode === 0,
+    canOpen: cfg.folders.length > 0 && !(await windows($)) && (await $.process.run(['/bin/test', '-x', '/usr/bin/osascript'])).exitCode === 0,
     sessions: sessionsOf(cfg, all),
     dispatcher: boss?.sessionId ? { id: boss.sessionId, kind: boss.kind ?? '' } : null,
   }

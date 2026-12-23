@@ -50,7 +50,7 @@ Drop anything that belongs to someone else, is on hold, or is already claimed. A
 
 ### Open a session when none is free (macOS only)
 
-If assignable items remain and no session answered FREE, open one, passing the first folder and the `claude` path as arguments:
+If assignable items remain and no session answered FREE, open one (macOS only; elsewhere say the items wait for a free session), passing the first folder and the `claude` path as arguments:
 
     /usr/bin/osascript -e 'on run argv' -e 'tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && " & quoted form of (item 2 of argv) & " --name " & (item 3 of argv)' -e 'tell application "Terminal" to activate' -e 'end run' "<folder>" "<claude>" worker-<HHMMSS>
 

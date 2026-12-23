@@ -31,7 +31,7 @@ const RUN = [
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
   .join('\n')
 
-type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string }
+type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string> }
 
 function world($: any, on: any, setup: Setup = {}) {
   const calls: string[][] = []
@@ -40,7 +40,8 @@ function world($: any, on: any, setup: Setup = {}) {
   const replies: any[] = []
   const clock = mock.clock(on, { now: 10_000_000 })
   mock.store(on, setup.store ?? {})
-  mock.env(on, { HOME })
+  mock.env(on, { HOME, ...setup.env })
+  on('fs.exists', () => ({ value: true }))
   const out = (stdout: string) => ({
     value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })
@@ -148,6 +149,21 @@ test('a start that throws frees the lock too', ON, async ($, on) => {
   await w.command('on')
   await w.command('on')
   expect(w.spawns()).toBe(2)
+})
+
+test('on Windows either slash and any case are one folder, and files are read through files.py', { options: { folders: '~\\acme', repos: 'acme/api' } }, async ($, on) => {
+  const agents = [
+    { name: 'work', kind: 'interactive', pid: 2, cwd: 'c:\\users\\dev\\Acme\\web', status: 'idle', sessionId: 'mine' },
+    { name: 'other', kind: 'interactive', pid: 3, cwd: 'C:\\Users\\dev\\acme-old', sessionId: 'outside' },
+  ]
+  const w = world($, on, { agents, env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\dev' }, requests: [{ action: 'view' }, { action: 'office' }] })
+  await w.command()
+  await settle()
+  const view = w.replies[0]?.view
+  expect(view.sessions.map((one: any) => [one.id, one.cwd])).toEqual([['mine', 'c:/users/dev/Acme/web']])
+  expect(view.canOpen).toBe(false)
+  expect(w.calls.some(argv => argv[0] === 'python3' && argv[2]?.endsWith('/hooks/files.py') === true && argv[3] === 'find')).toBe(true)
+  expect(w.calls.some(argv => argv[0] === 'find' || argv[0] === '/bin/test')).toBe(false)
 })
 
 test('the page lists only the folders, without excluded names', ON, async ($, on) => {

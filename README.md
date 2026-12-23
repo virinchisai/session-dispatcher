@@ -42,7 +42,8 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 - Claude Code 2.1.356 (the version this was built and tested with). It uses plugin hooks modules, so older versions may not load it.
 - `python3` on PATH, for the local web page.
 - `gh`, signed in, if you want work taken from GitHub.
-- macOS. Linux may work but is untested. Windows is not supported.
+- macOS. Windows is experimental and untested: it needs [Git for Windows](https://git-scm.com/download/win), and
+  `python3` on PATH (the Microsoft Store Python gives that name). Linux may work but is untested.
 - **New session** opens Terminal and works on macOS only.
 
 ## Install
@@ -145,7 +146,7 @@ After the plugin is installed, build and install the extension:
 
     cd vscode
     npx @vscode/vsce package
-    code --install-extension session-dispatcher-0.2.2.vsix
+    code --install-extension session-dispatcher-0.3.0.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 

@@ -21,10 +21,10 @@ State is in <config dir>/<plugin name>/: config.json (repos, user, folders) is r
 """
 import contextlib
 import datetime
-import fcntl
 import glob
 import hashlib
 import textwrap
+import time
 import json
 import os
 import re
@@ -100,7 +100,27 @@ def read(path, default):
 def write(path, text):
     with open(path + '.new', 'w', encoding='utf-8') as file:
         file.write(text)
-    os.replace(path + '.new', path)
+    for left in range(20, -1, -1):
+        try:
+            return os.replace(path + '.new', path)
+        except PermissionError:  # Windows: someone is reading it
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
+def hold(lock, on=True):
+    """One process at a time, on either system."""
+    if os.name != 'nt':
+        import fcntl
+        return fcntl.flock(lock, fcntl.LOCK_EX if on else fcntl.LOCK_UN)
+    import msvcrt
+    while True:
+        try:
+            return msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if on else msvcrt.LK_UNLCK, 1)
+        except OSError:
+            if not on:
+                raise  # LK_LOCK gives up after ten seconds; only waiting is retried
 
 
 @contextlib.contextmanager
@@ -108,10 +128,13 @@ def ledger(folder):
     """events.json, held by one process at a time and written back whole."""
     os.makedirs(folder, exist_ok=True)
     with open(f'{folder}/events.lock', 'w', encoding='utf-8') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        book = read(f'{folder}/events.json', {'since': '', 'scanned': '', 'pinged': '', 'failed': '', 'events': {}})
-        yield book
-        write(f'{folder}/events.json', json.dumps(book, indent=1))
+        hold(lock)
+        try:
+            book = read(f'{folder}/events.json', {'since': '', 'scanned': '', 'pinged': '', 'failed': '', 'events': {}})
+            yield book
+            write(f'{folder}/events.json', json.dumps(book, indent=1))
+        finally:
+            hold(lock, False)
 
 
 def log(book, thread, what, **more):
@@ -122,7 +145,7 @@ def log(book, thread, what, **more):
 def find_gh():
     """Another tool can be called gh too: take the first that is GitHub's."""
     for path in [*GH_AT, *(shutil.which('gh', path=place) for place in os.environ.get('PATH', '').split(os.pathsep))]:
-        if path and os.access(path, os.X_OK) and 'github.com/cli/cli' in subprocess.run([path, '--version'], capture_output=True, text=True).stdout:
+        if path and os.access(path, os.X_OK) and 'github.com/cli/cli' in subprocess.run([path, '--version'], capture_output=True, text=True, encoding='utf-8', errors='replace').stdout:
             return path
     raise RuntimeError('GitHub CLI not found')
 
@@ -133,7 +156,7 @@ def client(user):
     env = dict(os.environ)
 
     def run(*args, given=None):
-        ran = subprocess.run([gh, *args], input=given, capture_output=True, text=True, env=env, timeout=60)
+        ran = subprocess.run([gh, *args], input=given, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=60)
         if ran.returncode:
             raise RuntimeError(ran.stderr.strip()[:300] or f'gh {args[0]} failed')
         return ran.stdout
@@ -377,7 +400,7 @@ def draft_path(folder, thread, agent):
 
 def git(folder, *args, env=None):
     # No hooks: a checkout must not run anything a branch brought along.
-    ran = subprocess.run(['git', '-C', folder, '-c', 'core.hooksPath=/dev/null', *args], capture_output=True, text=True, timeout=120, env=env)
+    ran = subprocess.run(['git', '-C', folder, '-c', 'core.hooksPath=/dev/null', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120, env=env)
     return ran.returncode, (ran.stdout if ran.returncode == 0 else ran.stderr).strip()
 
 
@@ -415,7 +438,7 @@ def worktree(folder, thread, base='', connect=client):
     path = f"{clone}/.worktrees/watch-{name}-{number}"
     env = dict(os.environ)
     if config.get('user'):
-        env['GH_TOKEN'] = subprocess.run([find_gh(), 'auth', 'token', '--user', config['user']], capture_output=True, text=True).stdout.strip()
+        env['GH_TOKEN'] = subprocess.run([find_gh(), 'auth', 'token', '--user', config['user']], capture_output=True, text=True, encoding='utf-8', errors='replace').stdout.strip()
     if git(clone, 'check-ignore', '-q', path)[0]:
         with open(git(clone, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')[1], 'a', encoding='utf-8') as file:
             file.write('\n/.worktrees/\n')
@@ -443,8 +466,8 @@ def inside(folder, path):
 
 def checkout(folder, path):
     """A folder that a branch brings along never holds a `.git`, so git finds no settings of a stranger here."""
-    real = os.path.realpath(path)
-    tops = [os.path.realpath(top) for top in read(f'{folder}/config.json', {}).get('folders', [])]
+    real = os.path.normcase(os.path.realpath(path))
+    tops = [os.path.normcase(os.path.realpath(top)) for top in read(f'{folder}/config.json', {}).get('folders', [])]
     return os.path.isabs(path) and os.path.exists(f'{real}/.git') and any(real == top or real.startswith(top + os.sep) for top in tops)
 
 
@@ -518,7 +541,7 @@ def study(folder):
         try:
             ran = subprocess.run([claude, '-p', '--model', 'haiku', '--max-budget-usd', str(STUDY_USD), '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
                                   '--output-format', 'json', '--json-schema', json.dumps(schema), '--tools', 'WebSearch,WebFetch', '--allowedTools', 'WebSearch,WebFetch'],
-                                 input=ask, cwd=empty, capture_output=True, text=True, timeout=300)
+                                 input=ask, cwd=empty, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
             said = json.loads(ran.stdout)
             spent, found = said.get('total_cost_usd') or 0, said.get('structured_output') or {}
             if said.get('is_error') or not found:
@@ -642,14 +665,14 @@ def as_user(user):
     """Returns run(path, data) calling `gh api` as `user`, and nobody else."""
     gh, env = find_gh(), dict(os.environ)
     if user:  # without a token gh would post as whichever account is active
-        token = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, timeout=30)
+        token = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
         if token.returncode or not token.stdout.strip():
             raise SystemExit(f'not posted: no GitHub token for {user}')
         env['GH_TOKEN'] = token.stdout.strip()
 
     def run(path, data=None):
         ran = subprocess.run([gh, 'api', path, *(['--input', '-'] if data else [])], input=json.dumps(data) if data else None,
-                             capture_output=True, text=True, env=env, timeout=60)
+                             capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=60)
         if ran.returncode:
             raise SystemExit(f'not posted: {ran.stderr.strip()[:200]}')
         return json.loads(ran.stdout)
@@ -725,8 +748,8 @@ def happened(user, me, repos):
     """What `me` did lately in the configured repositories, newest first, from GitHub's last 100 events."""
     gh, env = find_gh(), dict(os.environ)
     if user:
-        env['GH_TOKEN'] = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, timeout=30).stdout.strip()
-    ran = subprocess.run([gh, 'api', f'users/{me}/events?per_page=100'], capture_output=True, text=True, env=env, timeout=60)
+        env['GH_TOKEN'] = subprocess.run([gh, 'auth', 'token', '--user', user], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30).stdout.strip()
+    ran = subprocess.run([gh, 'api', f'users/{me}/events?per_page=100'], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=60)
     return told(json.loads(ran.stdout), repos) if ran.returncode == 0 else []
 
 
@@ -804,10 +827,10 @@ def front(folder):
     config, book, shown = read(f'{folder}/config.json', {}), read(f'{folder}/events.json', {'events': {}}), desk(folder)
     try:
         listed = json.loads(subprocess.run([config.get('claude') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude'), 'agents', '--json'],
-                                           capture_output=True, text=True, timeout=20).stdout)
+                                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         listed = []
-    ours = [one for one in listed if any(((one.get('cwd') or '') + os.sep).startswith(top + os.sep) for top in config.get('folders', []))
+    ours = [one for one in listed if any((os.path.normcase(os.path.normpath(one.get('cwd') or '.')) + os.sep).startswith(os.path.normcase(os.path.normpath(top)) + os.sep) for top in config.get('folders', []))
             and not any(word in (one.get('name') or '').lower() or word in one['cwd'].lower() for word in config.get('exclude', []))]
     board = ''
     if os.path.exists(f'{folder}/board.md'):
@@ -893,4 +916,6 @@ def main(args):
 
 
 if __name__ == '__main__':
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding='utf-8')
     main(sys.argv[1:])

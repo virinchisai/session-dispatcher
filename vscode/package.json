@@ -2,7 +2,7 @@
   "name": "session-dispatcher",
   "displayName": "Session Dispatcher for Claude Code",
   "description": "A live pixel office for your Claude Code sessions: see what each one is doing, what waits on you, and hand out work.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "virinchisaiathmakuri",
   "icon": "media/icon.png",
   "galleryBanner": {

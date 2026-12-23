@@ -71,7 +71,7 @@ async function start(context) {
   fs.mkdirSync(cwd, { recursive: true })
   show('<div class="msg">Starting…</div>')
   const claude =
-    vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath') || path.join(os.homedir(), '.local/bin/claude')
+    vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath') || path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')
   const check = await installed(claude, cwd)
   if (mine !== attempt || !panel) return // closed or restarted meanwhile
   if (!check.found) {

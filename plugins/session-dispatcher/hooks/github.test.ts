@@ -82,5 +82,8 @@ test('an agent cannot post a draft itself', () => {
   expect(runsPost('cd /p && python3 -I hooks/post.py api#1 reviewer abc')).toBe(true)
   expect(runsPost('python3 -c "import events; events.post_by_hand(a, b, c)"')).toBe(true)
   expect(runsPost('python3 -c "from events import review"')).toBe(true)
+  expect(runsPost('python3 -I C:\\p\\HOOKS\\Post.py api#1 reviewer abc')).toBe(true)
+  expect(runsPost('python3 hooks/./post.py api#1 reviewer abc')).toBe(true)
+  expect(runsPost('cd /p/hooks && python3 -I post.py api#1 reviewer abc')).toBe(true)
   expect(runsPost('python3 -I /p/skills/github-watch/events.py list')).toBe(false)
 })

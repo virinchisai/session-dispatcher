@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Experimental Windows support. It needs version 0.9.0 of the plugin.
+
 ## 0.2.2
 
 - The full feature list on this page.

@@ -112,13 +112,13 @@ async function says($: EngineInterface, python: string, question: 'inside' | 'ch
   return ran.exitCode === 0 && ran.stdout.trim() === 'yes'
 }
 
-export const runsPost = (command: string) => /hooks\/post\.py|\bevents\.(post\w*|review|comment|as_user)\b|\bpost_by_hand\b|\bimport post\b|\bfrom events import\b/.test(command)
+export const runsPost = (command: string) => /\bhooks\b[\s\S]*\bpost\.py\b|\bevents\.(post\w*|review|comment|as_user)\b|\bpost_by_hand\b|\bimport post\b|\bfrom events import\b/i.test(command)
 
 /** The agents of github-watch can read and nothing else, whatever the permission mode. The patcher can also edit in its own checkout. */
 export function guard(on: Parameters<Register>[0], plugin: string, python: string) {
   on('tool.call', async ($, e, next) => {
     // Posting a draft is the user's two presses on the page: no session or agent runs it.
-    if (e.tool === 'Bash' && runsPost(String((e as { command?: unknown }).command))) return { deny: 'Only the Drafts tab posts a draft, after the user confirms it there.' }
+    if (['Bash', 'PowerShell'].includes(e.tool) && runsPost(String((e as { command?: unknown }).command))) return { deny: 'Only the Drafts tab posts a draft, after the user confirms it there.' }
     if (!e.agentId || ['Read', 'Grep', 'Glob'].includes(e.tool)) return next(e)
     const role = await roleOf($, plugin, e.agentId)
     if (!role) return next(e)

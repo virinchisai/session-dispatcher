@@ -54,6 +54,9 @@ SHOT = re.compile(r'(screenshot|screen shot|cleanshot|bildschirmfoto|capture d.Ã
 
 def shot_folder():
     """Where macOS saves screenshots: its own setting when set, the Desktop when not."""
+    if os.name == 'nt':
+        folder = os.path.expanduser('~/Pictures/Screenshots')
+        return folder if os.path.isdir(folder) else os.path.expanduser('~/Desktop')
     try:
         ran = subprocess.run(['/usr/bin/defaults', 'read', 'com.apple.screencapture', 'location'], capture_output=True, text=True, timeout=5)
         folder = os.path.expanduser(ran.stdout.strip())
