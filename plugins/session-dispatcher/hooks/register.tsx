@@ -226,6 +226,10 @@ function steps(raw: string): Step[] {
     } catch {
       continue // the tail starts mid-line
     }
+    // A message that came while the session was busy is written as an attachment, not as a prompt.
+    if (row?.type === 'attachment' && row.attachment?.type === 'queued_command' && row.attachment.commandMode === 'prompt') {
+      row = { type: 'user', timestamp: row.timestamp, message: { content: row.attachment.prompt } }
+    }
     if (row?.isMeta || (row?.type !== 'user' && row?.type !== 'assistant')) continue
     const content = row.message?.content
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []

@@ -24,6 +24,8 @@ const RUN = [
   { type: 'user', message: { content: 'review #1 <system-reminder>hidden</system-reminder>' } },
   { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'secret thought' }, { type: 'tool_use', id: 'a', name: 'Read', input: { file_path: '/x' } }] } },
   { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'SECRET=1' }] } },
+  { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: 'a task ended' } },
+  { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: '<cross-session-message from="x">sent while busy</cross-session-message>' } },
   { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { description: 'List', command: 'ls -a' } }] } },
 ]
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
@@ -202,6 +204,7 @@ test('the office shows commands and what is running, without results, thinking o
   expect(shown.steps.map((one: any) => [one.text, one.running])).toEqual([
     ['review #1', false],
     ['Read: /x', false],
+    ['sent while busy', false],
     ['Bash: List · ls -a', true],
   ])
   expect(JSON.stringify(shown).includes('SECRET')).toBe(false)

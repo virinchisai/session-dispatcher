@@ -48,6 +48,9 @@
   #sheet > * { max-width: 860px; margin: 0 auto 18px }
   #sheet h2 { margin-bottom: 8px }
   #sheet pre { max-height: 420px; overflow-y: auto; margin-top: 8px; padding: 9px 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.5 ui-monospace, monospace }
+  #shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-top: 12px }
+  #shots button { display: flex; flex-direction: column; gap: 6px; padding: 8px; height: auto; text-align: left }
+  #shots img { width: 100%; height: 130px; object-fit: contain; background: var(--bg); border-radius: 4px }
   #sheet .scroll { overflow-x: auto }
   #sheet table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
   #sheet th, #sheet td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap }
@@ -147,6 +150,7 @@
     <button type="button" role="tab" id="tab-learning" aria-controls="sheet" aria-selected="false" tabindex="-1">Learning</button>
     <button type="button" role="tab" id="tab-costs" aria-controls="sheet" aria-selected="false" tabindex="-1">Costs</button>
     <button type="button" role="tab" id="tab-timeline" aria-controls="sheet" aria-selected="false" tabindex="-1">Timeline</button>
+    <button type="button" role="tab" id="tab-shots" aria-controls="sheet" aria-selected="false" tabindex="-1">Screenshots</button>
   </nav>
   <p id="note" role="status"></p>
 </header>
@@ -185,7 +189,7 @@
       <label>To <select id="to" required></select></label>
       <textarea id="text" rows="3" maxlength="2000" required aria-label="Message" placeholder="Write a message"></textarea>
       <p id="said" role="status"></p>
-      <div class="acts"><button id="send" class="main">Send</button><button id="clear" type="button">Clear</button></div>
+      <div class="acts"><button id="send" class="main">Send</button><button id="clear" type="button">Clear</button><button id="attach" type="button">Add screenshot</button></div>
       <p class="soft">Sent as a message. It is not approval to push, post or merge.</p>
     </form>
   </aside>
@@ -555,14 +559,75 @@ const SHEETS = {
     el('span', [one.what === 'draft' ? `draft by ${one.agent}` : one.what, one.changed && 'after your changes', one.what === 'draft' && span(one.seconds), one.note].filter(Boolean).join(' · ')))),
   el('p', book.scanned ? `Last look at GitHub: ${clock(book.scanned)}` : 'The GitHub watch has not run yet.', 'soft'))],
 }
+// ---- Screenshots: a click puts the file's path in the message to a session, which can then read the picture. ----
+let shots = null
+let shotTo
+const thumbs = new Map()
+async function thumb(img, one) {
+  const key = one.name + one.at
+  try {
+    if (!thumbs.has(key)) {
+      const res = await fetch('/shot', { method: 'POST', headers: { 'X-Token': token }, body: JSON.stringify({ name: one.name }) })
+      if (!res.ok || !res.headers.get('Content-Type').startsWith('image/')) return
+      thumbs.set(key, URL.createObjectURL(await res.blob()))
+    }
+    img.src = thumbs.get(key)
+  } catch {}  // the name and time are still there to pick by
+}
+SHEETS.shots = () => {
+  const all = sessions()
+  if (!all.some(one => one.id === shotTo)) shotTo = view?.dispatcher?.id ?? all[0]?.id
+  const pick = el('select')
+  pick.append(...all.map(one => { const option = el('option', `${one.name} (${one.status})`); option.value = one.id; return option }))
+  pick.value = shotTo ?? ''
+  pick.onchange = () => { shotTo = pick.value }
+  const label = el('label', 'Add to the message for ')
+  label.append(pick)
+  const grid = group('')
+  grid.id = 'shots'
+  grid.append(...shots.map(one => {
+    const node = button('', () => {
+      if (!shotTo) return
+      choose('office')
+      aim(shotTo, `Screenshot: ${one.path}`)
+      filled = ''  // picked on purpose, so it is a draft
+    }, 'shot ' + one.name)
+    const img = el('img')
+    img.alt = ''
+    node.append(img, el('span', clock(one.at)))
+    node.title = one.name
+    node.setAttribute('aria-label', `Add ${one.name}`)
+    thumb(img, one)
+    return node
+  }))
+  return [part('Screenshots', label, grid, ...(shots.length ? [] : [el('p', 'No screenshots yet. Take one and it appears here.', 'soft')]))]
+}
+let shotsFailed = ''
+async function readShots() {
+  try {
+    const data = await post('shots')
+    if (data.error) throw new Error(data.error)
+    const known = JSON.stringify(shots)
+    shots = data.shots
+    shotsFailed = ''
+    for (const [key, url] of thumbs) if (!shots.some(one => one.name + one.at === key)) { URL.revokeObjectURL(url); thumbs.delete(key) }
+    if (tab === 'shots' && known !== JSON.stringify(shots)) drawSheet()
+  } catch (err) {
+    shotsFailed = err.message
+    if (tab === 'shots') at('note').textContent = shotsFailed
+  }
+}
+
+const ready = () => (tab === 'shots' ? shots : book)
 function drawSheet() {
-  if (tab === 'office' || !book) return
+  if (tab === 'office' || !ready()) return
   const top = at('sheet').scrollTop
   redraw(() => at('sheet').replaceChildren(...SHEETS[tab]()))
   at('sheet').scrollTop = top
 }
 let desked = ''
 async function readDesk() {
+  if (tab === 'shots') return readShots()
   if (tab === 'office') return
   try {
     const data = await post('desk')
@@ -571,7 +636,7 @@ async function readDesk() {
     if (now === desked) return  // nothing new: keep any selected text
     desked = now
     book = data.desk
-    drawSheet()
+    if (tab !== 'shots') drawSheet()
   } catch (err) {
     at('note').textContent = lost(err)
   }
@@ -588,7 +653,7 @@ function choose(name) {
   at('sheet').hidden = name === 'office'
   at('sheet').setAttribute('aria-labelledby', 'tab-' + name)
   if (name === 'office') return
-  if (!book) at('sheet').replaceChildren(el('p', 'Loading...', 'soft'))
+  if (!ready()) at('sheet').replaceChildren(el('p', 'Loading...', 'soft'))
   drawSheet()
   readDesk()
 }
@@ -720,11 +785,11 @@ function show() {
 
 // ---- The office: one room per project folder, one person per session. Drawn in code, no image files. ----
 const RW = 176, RH = 128, HALL = 44, DOOR = 88
-const LOBBY = ' lobby', LOUNGE = ' lounge', SERVERS = ' servers', SIGN = ' sign-off', COURIER = ' courier'  // a folder path never starts with a space
+const LOBBY = ' lobby', LOUNGE = ' lounge', SERVERS = ' servers', SIGN = ' sign-off', SHOTS = ' screenshots', COURIER = ' courier'  // a folder path never starts with a space
 const still = matchMedia('(prefers-reduced-motion: reduce)')
 const scene = at('scene')
 const ctx = scene.getContext('2d')
-const rooms = new Map([[LOBBY, { name: 'Lobby', slot: 0 }], [LOUNGE, { name: 'Lounge', slot: 1 }], [SERVERS, { name: 'Server room', slot: 2 }], [SIGN, { name: 'Your sign-off', slot: 3 }]])
+const rooms = new Map([[LOBBY, { name: 'Lobby', slot: 0 }], [LOUNGE, { name: 'Lounge', slot: 1 }], [SERVERS, { name: 'Server room', slot: 2 }], [SIGN, { name: 'Your sign-off', slot: 3 }], [SHOTS, { name: 'Screenshots', slot: 4 }]])
 const FIXED = rooms.size
 const people = new Map()
 const cam = { x: 0, y: 0, z: 2, moved: false }
@@ -1217,7 +1282,7 @@ function drawRoom(g, key, room) {
       box(g, '#12303a', x + mx + 2, y + 5, 22, 13)
       for (let i = 0; i < 5; i++) { const high = 2 + (seed >> (i + mx % 7)) % 8; box(g, '#63d69a', x + mx + 4 + i * 4, y + 17 - high, 2, high) }
     }
-  } else if (top && key !== LOBBY) {
+  } else if (top && key !== LOBBY && key !== SHOTS) {
     for (const wx of [40, 116]) {
       box(g, '#f7f3ea', x + wx, y + 4, 24, 17)
       box(g, sky[0], x + wx + 2, y + 6, 20, 13)
@@ -1337,6 +1402,24 @@ function furniture(key, room, time) {
     const searched = trip && !trip.found && !courier.path.length ? courier.at.spot.rack : -1
     return racks.map((_, i) => put(92, () => rack(ctx, x + rackX(i), y + 92, rackGap(), SHIRT[i % SHIRT.length], still.matches ? 0 : time, i === searched)))
   }
+  if (key === SHOTS) return [
+    // One frame for each of the newest screenshots.
+    put(28, () => {
+      for (let i = 0; i < Math.min(6, shots?.length ?? 0); i++) {
+        box(ctx, '#3a2a20', x + 10 + i * 27, y + 4, 22, 17)
+        box(ctx, '#f7f3ea', x + 11 + i * 27, y + 5, 20, 15)
+        box(ctx, SHIRT[i % SHIRT.length], x + 13 + i * 27, y + 7, 16, 7)
+        box(ctx, '#0003', x + 13 + i * 27, y + 16, 10, 2)
+      }
+    }),
+    put(88, () => {
+      box(ctx, '#4a2f1e', x + 46, y + 64, 84, 24)
+      box(ctx, '#c08f5c', x + 47, y + 65, 82, 13)
+      box(ctx, '#7c5637', x + 47, y + 78, 82, 9)
+      for (let i = 0; i < 3; i++) box(ctx, '#fffdf2', x + 56 + i * 24, y + 67, 14, 9)
+    }),
+    put(122, () => plant(ctx, x + 12, y + 122)), put(122, () => plant(ctx, x + 164, y + 122)),
+  ]
   if (key === SIGN) return [
     put(60, () => { box(ctx, '#2a2d3c', x + 78, y + 34, 20, 26); box(ctx, '#454a61', x + 80, y + 36, 16, 20) }),  // your chair
     put(80, () => {
@@ -1517,14 +1600,21 @@ scene.onpointermove = event => {
     cam.moved = true
   } else {
     hover = under(event)?.id
-    scene.style.cursor = hover ? 'pointer' : 'grab'
+    scene.style.cursor = hover || inShots(event) ? 'pointer' : 'grab'
   }
 }
+const inShots = event => {
+  const { x, y } = place(rooms.get(SHOTS).slot)
+  const dx = cam.x + event.offsetX / cam.z - x, dy = cam.y + event.offsetY / cam.z - y
+  return dx >= 0 && dx < RW && dy >= 0 && dy < RH
+}
 scene.onpointerup = event => {
-  const one = drag && !drag.far && under(event)
+  const click = drag && !drag.far
+  const one = click && under(event)
   drag = undefined
   if (one?.room === SIGN) choose('approvals')
   else if (one && !one.staff) aim(one.boss ?? one.id)
+  else if (click && inShots(event)) choose('shots')
 }
 scene.onpointercancel = () => { drag = undefined }
 scene.onpointerleave = () => { hover = undefined }
@@ -1570,6 +1660,7 @@ at('give').onclick = () => {
 }
 at('to').onchange = () => aim(at('to').value, '', true)
 at('clear').onclick = () => { at('text').value = filled = ''; at('said').textContent = ''; at('text').focus() }
+at('attach').onclick = () => { shotTo = at('to').value || shotTo; choose('shots') }
 at('yes').onclick = () => { at('sure').close(); call('on', true) }
 at('no').onclick = () => at('sure').close()
 at('help').onclick = () => at('keys').showModal()
@@ -1636,6 +1727,8 @@ at('tabs').onkeydown = event => {
   next.click()
 }
 call('view')
+readShots()
+setInterval(() => { if (!document.hidden) readShots() }, 5000)
 lookAround()
 requestAnimationFrame(frame)
 setInterval(() => { if (!document.hidden) { call('view'); readDesk() } }, 30000)

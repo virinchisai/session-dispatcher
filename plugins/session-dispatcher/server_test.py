@@ -1,8 +1,10 @@
 """Plays the mod's side of the pipe against server.py. Run: /usr/bin/python3 -I server_test.py"""
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -46,6 +48,8 @@ assert status('/', post=False) == 200
 assert status('/view', token=secret) == 200
 assert status('/off', token=secret) == 200
 assert status('/off') == 403
+assert status('/shots') == 403 and status('/shot', body=b'{"name": "x"}') == 403
+assert status('/shot', token=secret, body=b'{"name": "../../etc/hosts"}') == 404
 assert status('/off', token='wrong') == 403
 assert status('/off', token=secret, host='evil.example') == 403
 assert status('/', host='evil.example', post=False) == 403
@@ -78,4 +82,18 @@ assert held == [200], held
 
 server.stdin.close()
 assert server.wait(timeout=10) == 0  # EOF ends it
+# Only screenshots can be fetched: no other file, no link that leads elsewhere.
+spec = importlib.util.spec_from_file_location('page_server', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server.py'))
+page = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(page)
+with tempfile.TemporaryDirectory() as folder:
+    for i, name in enumerate(['Screenshot 1.png', 'Screenshot 2.jpg', 'taxes.png', 'Screenshot notes.txt', *(f'Screenshot old {n}.png' for n in range(12))]):
+        with open(f'{folder}/{name}', 'w') as file:
+            file.write('x')
+        os.utime(f'{folder}/{name}', (1000 - i, 1000 - i))
+    os.symlink('/etc/hosts', f'{folder}/Screenshot link.png')
+    page.shot_folder = lambda: folder
+    names = [one['name'] for one in page.shots()]
+    assert names[:2] == ['Screenshot 1.png', 'Screenshot 2.jpg'] and len(names) == 12, names
+    assert not {'taxes.png', 'Screenshot notes.txt', 'Screenshot link.png'} & set(names), names
 print('server.py ok', file=sys.stderr)

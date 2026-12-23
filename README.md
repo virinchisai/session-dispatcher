@@ -65,7 +65,12 @@ brings them to whoever has the item. **Files handed out** lists them. Agents of 
 their task.
 
 **Your sign-off** is the room where work that needs you queues at the desk; a click there opens **Approvals**. A project
-with more than six people gets a second room. The tabs above the office are for reading only:
+with more than six people gets a second room.
+
+The **Screenshots** room holds your 12 newest screenshots. Click one to add its path to the message for a session, which
+can then read the picture.
+
+The other tabs above the office are for reading only:
 
 | Tab | Shows |
 | :- | :- |
@@ -97,7 +102,8 @@ You get a draft and a question: post, change or drop. The agents can only run re
 The patcher can also edit files, only in its own worktree under `<your clone>/.worktrees/`. It does not run tests, commit
 or push.
 
-When you change or drop a draft, the agent may propose a lesson. It is used in later tasks only after you keep it.
+When you change or drop a draft and say why, you are offered a check that catches the mistake next time (a lint rule, a
+test). Only when no check can, a written lesson is proposed; agents use it only after you keep it.
 
     /session-dispatcher:front-desk           ask what is going on and what waits for you
 
@@ -126,6 +132,7 @@ If you name one of your own windows `Dispatcher` and run `/session-dispatcher:di
 - The page is served on `127.0.0.1` only, with a random token in the link. Anyone who has the link can use it.
 - While the page is in view it reads the local transcripts of the listed sessions every few seconds. It hides thinking and tool output, but shows prompts and full commands,
   including any secret typed inline in one.
+- The page can fetch files from your screenshot folder only, and only ones named like a screenshot.
 - Messages sent from the page are not approvals. Sessions are told to stop at a draft.
 - The dispatcher reads text from GitHub that others can write. In `default` mode it waits for your approval
   (`claude attach <id>`, id from `claude agents`). `auto` runs unattended: choose it only for repositories where

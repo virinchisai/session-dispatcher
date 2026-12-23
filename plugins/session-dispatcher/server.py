@@ -2,14 +2,17 @@
 import json
 import os
 import queue
+import re
 import secrets
+import subprocess
 import sys
 import threading
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = secrets.token_urlsafe(16)
-ACTIONS = ('view', 'on', 'off', 'pass', 'new', 'send', 'office', 'desk')
-FIELDS = {'send': ('to', 'text'), 'office': ('to',)}  # what each needs in its body
+ACTIONS = ('view', 'on', 'off', 'pass', 'new', 'send', 'office', 'desk', 'shots', 'shot')
+FIELDS = {'send': ('to', 'text'), 'office': ('to',), 'shot': ('name',)}  # what each needs in its body
 MAX_BODY = 8192
 PIPE = threading.Lock()
 WAITING = {}  # request number: where its reply goes
@@ -45,6 +48,34 @@ def ask(request):
         return json.dumps({'error': 'No answer from the session behind this page. A message may or may not have arrived. If this goes on, run the command again for a new link.'})
 
 
+PICTURES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+SHOT = re.compile(r'(screenshot|screen shot|cleanshot|bildschirmfoto|capture d.écran|captura de pantalla|schermafbeelding|istantanea|スクリーンショット)', re.I)
+
+
+def shot_folder():
+    """Where macOS saves screenshots: its own setting when set, the Desktop when not."""
+    try:
+        ran = subprocess.run(['/usr/bin/defaults', 'read', 'com.apple.screencapture', 'location'], capture_output=True, text=True, timeout=5)
+        folder = os.path.expanduser(ran.stdout.strip())
+        if ran.returncode == 0 and os.path.isdir(folder):
+            return folder
+    except (OSError, subprocess.SubprocessError):
+        pass  # no `defaults`: not a Mac
+    return os.path.expanduser('~/Desktop')
+
+
+def shots():
+    """The newest screenshots. Nothing else in that folder can be asked for."""
+    found = []
+    with os.scandir(shot_folder()) as files:
+        for one in files:
+            # macOS writes accents in names as separate characters
+            if (SHOT.match(unicodedata.normalize('NFC', one.name)) and os.path.splitext(one.name)[1].lower() in PICTURES
+                    and one.is_file(follow_symlinks=False)):
+                found.append({'name': one.name, 'path': one.path, 'at': one.stat().st_mtime * 1000})
+    return sorted(found, key=lambda one: -one['at'])[:12]
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
@@ -56,9 +87,12 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get('Host') == f'127.0.0.1:{self.server.server_address[1]}'
 
     def reply(self, code, kind, text):
-        body = text.encode()
+        self.give(code, f'{kind}; charset=utf-8', text.encode())
+
+    def give(self, code, kind, body):
         self.send_response(code)
-        self.send_header('Content-Type', f'{kind}; charset=utf-8')
+        self.send_header('Content-Type', kind)
+        self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
@@ -93,7 +127,22 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('not text')
             except (ValueError, KeyError, TypeError):
                 return self.reply(400, 'text/plain', 'bad request')
+        if action in ('shots', 'shot'):
+            return self.pictures(request.get('name'))
         self.reply(200, 'application/json', ask(request))
+
+    def pictures(self, name):
+        try:
+            if name is None:
+                return self.reply(200, 'application/json', json.dumps({'shots': shots()}))
+            path = next((one['path'] for one in shots() if one['name'] == name), None)
+            if not path:
+                return self.reply(404, 'text/plain', 'not found')
+            with open(path, 'rb') as file:
+                body = file.read()
+        except OSError as err:
+            return self.reply(200, 'application/json', json.dumps({'error': f'Cannot read the screenshot folder: {err.strerror}'}))
+        self.give(200, PICTURES[os.path.splitext(path)[1].lower()], body)
 
 
 def main():
