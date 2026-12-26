@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: 'Make this session the dispatcher for your other Claude Code sessions on this machine: see which are busy, waiting or free, and give free ones work from GitHub. Argument "dry" lists what it would send and sends nothing.'
+description: 'Make this session the dispatcher for your other Claude Code sessions on this machine: see which are busy, waiting or free, and give free ones work from GitHub. Argument "dry" lists what it would send and sends nothing. Not for showing the office or page: the user runs /session-dispatcher for that.'
 ---
 
 # dispatch

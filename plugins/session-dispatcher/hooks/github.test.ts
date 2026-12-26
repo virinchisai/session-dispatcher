@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import { draftRows, gitFolders, isRead, match, openClaims, runsPost } from './github'
 
 test('the agents can run read commands only', async () => {
@@ -36,6 +36,7 @@ test('a draft becomes one row that needs the user', async () => {
 
 test('the guard stops a watcher agent, and nobody else', async ($, on) => {
   const ran: string[] = []
+  mock.env(on, {}) // the guard asks which system this is, to name Python
   on('agent.list', () => ({ value: [{ id: 'a1', type: 'session-dispatcher:advisor' }, { id: 'a2', type: 'general-purpose' }, { id: 'a3', type: 'session-dispatcher:patcher' }] as any }))
   // events.py decides about paths; its own test covers how.
   on('process.run', (_: unknown, e: any) => {

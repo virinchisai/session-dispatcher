@@ -39,12 +39,35 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 
 ## Requirements
 
-- Claude Code 2.1.356 (the version this was built and tested with). It uses plugin hooks modules, so older versions may not load it.
-- `python3` on PATH, for the local web page.
+- Claude Code 2.1.356 or later. It uses plugin hooks modules, so older versions may not load it. If
+  `/session-dispatcher` is answered by Claude in words instead of giving a link, the plugin did not load: update
+  Claude Code, and do not ask Claude to build the page for you, which costs tokens.
+- Python 3. macOS, Linux and WSL need the name `python3`. On Windows `python3`, `python` or `py` will do for the page,
+  but the GitHub watch skills and posting a draft still need `python3`.
 - `gh`, signed in, if you want work taken from GitHub.
-- macOS. Windows is experimental and untested: it needs [Git for Windows](https://git-scm.com/download/win), and
-  `python3` on PATH (the Microsoft Store Python gives that name). Linux may work but is untested.
-- **New session** opens Terminal and works on macOS only.
+
+| System | State |
+| :- | :- |
+| macOS | Supported. Built and used here. |
+| Linux | Meant to work. CI runs the automated tests; not yet tried in a real session. |
+| WSL | Not tested; expected to behave like Linux. |
+| Windows | Experimental. CI runs the automated tests; not yet tried in a real session. Needs [Git for Windows](https://git-scm.com/download/win). |
+
+The office, the page and the dispatcher are not macOS only. **New session** is: it opens Terminal.
+Reports from Linux, WSL and Windows are welcome.
+
+**WSL:** install Claude Code, the plugin and `python3` inside WSL, and write project folders as WSL sees them
+(`/home/...` or `/mnt/c/...`, not `C:\...`). Sessions started on the Windows side are not listed. Open the link in your
+Windows browser; WSL forwards `127.0.0.1` by default. In VS Code, use a WSL window and install the extension there.
+
+## What costs tokens
+
+- `/session-dispatcher` and looking at the page cost none.
+- **Turn on** (or `/session-dispatcher on`) starts a Sonnet session that runs every hour. It stays on across
+  restarts until you turn it off.
+- **Watch GitHub** and **Study while idle** are off until you enable them in the options.
+- A message sent from the page, `/session-dispatcher:dispatch`, `github-watch` and `front-desk` run a model. Claude can
+  also pick these skills up when you ask in your own words; type `/session-dispatcher` when you only want the page.
 
 ## Install
 

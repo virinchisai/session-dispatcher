@@ -31,17 +31,18 @@ const RUN = [
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
   .join('\n')
 
-type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string> }
+type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string>; gone?: string[]; pythons?: string[] }
 
 function world($: any, on: any, setup: Setup = {}) {
   const calls: string[][] = []
   const sent: { to: string; text: string }[] = []
   const written: Record<string, string> = {}
   const replies: any[] = []
+  const opened: string[][] = []
   const clock = mock.clock(on, { now: 10_000_000 })
   mock.store(on, setup.store ?? {})
   mock.env(on, { HOME, ...setup.env })
-  on('fs.exists', () => ({ value: true }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: !setup.gone?.some(end => e.path.endsWith(end)) }))
   const out = (stdout: string) => ({
     value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })
@@ -56,6 +57,11 @@ function world($: any, on: any, setup: Setup = {}) {
   on('fs.read', (_: unknown, e: any) => ({ value: e.path.endsWith('board.md') ? (setup.board ?? '') : e.path.endsWith('events.json') ? (setup.events ?? '') : e.path.endsWith('claims.md') ? (setup.claims?.() ?? '') : '' }))
   on('process.run', (_: unknown, e: any) => {
     calls.push([...e.argv])
+    // The search for Python: which of python3, python and py work here.
+    if (e.argv.at(-1)?.includes('sys.executable')) {
+      if (!(setup.pythons ?? ['python3']).includes(e.argv[0])) throw new Error('cannot start')
+      return out(`${e.argv[0]}\n`)
+    }
     if (setup.startThrows && e.argv.includes('--bg')) throw new Error('no such folder')
     if (setup.startError && e.argv.includes('--bg'))
       return { value: { exitCode: 1, stdout: '', stderr: setup.startError, isStdoutTruncated: false, isStderrTruncated: false } }
@@ -74,7 +80,11 @@ function world($: any, on: any, setup: Setup = {}) {
     stream: 'stdout',
     text: `${JSON.stringify(one)}\n`,
   }))
-  on('process.open', () => ({ value: { token: 'child' } }))
+  on('process.open', (_: unknown, e: any) => {
+    opened.push([...e.argv])
+    if (setup.pythons?.length === 0) throw new Error('cannot start')
+    return { value: { token: 'child' } }
+  })
   on('process.read', () => ({ value: pieces.shift() ?? { exit: { code: 0, signal: null } } }))
   on('process.send', (_: unknown, e: any) => {
     replies.push(JSON.parse(e.text))
@@ -86,7 +96,7 @@ function world($: any, on: any, setup: Setup = {}) {
     await clock.advance(1000)
   }
   const spawns = () => calls.filter(argv => argv.includes('--bg')).length
-  return { calls, sent, written, replies, command, start, spawns, clock }
+  return { calls, sent, written, replies, opened, command, start, spawns, clock }
 }
 
 // A request runs un-awaited: let it finish before asserting.
@@ -164,6 +174,26 @@ test('on Windows either slash and any case are one folder, and files are read th
   expect(view.canOpen).toBe(false)
   expect(w.calls.some(argv => argv[0] === 'python3' && argv[2]?.endsWith('/hooks/files.py') === true && argv[3] === 'find')).toBe(true)
   expect(w.calls.some(argv => argv[0] === 'find' || argv[0] === '/bin/test')).toBe(false)
+})
+
+test('on Windows the Python that works is the one that runs', ON, async ($, on) => {
+  const w = world($, on, { env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\dev' }, pythons: ['py'] })
+  await w.command()
+  expect(w.opened[0]?.[0]).toBe('py')
+})
+
+test('without Python the command says what to install', ON, async ($, on) => {
+  const w = world($, on, { pythons: [] })
+  const said = await w.command()
+  expect(said.text.includes('Python 3 was not found')).toBe(true)
+})
+
+test('a folder that is not on this machine is named, in the command and on the page', ON, async ($, on) => {
+  const w = world($, on, { gone: ['/acme'], requests: [{ action: 'view' }] })
+  const said = await w.command()
+  await settle()
+  expect(said.text.includes(`not found on this machine: ${HOME}/acme`)).toBe(true)
+  expect(w.replies[0]?.view.setup.includes('not found')).toBe(true)
 })
 
 test('the page lists only the folders, without excluded names', ON, async ($, on) => {

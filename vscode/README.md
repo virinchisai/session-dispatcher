@@ -43,8 +43,8 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 
 ## Requirements
 
-- macOS. Windows is experimental and untested: it needs Git for Windows and `python3` on PATH. Linux may work but is
-  untested.
+- macOS. Linux, WSL (use a WSL window) and Windows are not yet tried in a real session; see the
+  [requirements per system](https://github.com/virinchisai/session-dispatcher#requirements).
 - Claude Code 2.1.356 or later, and `python3`.
 - `gh`, signed in, if you want work taken from GitHub.
 
@@ -58,7 +58,8 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 
 2. In VS Code, run **Session Dispatcher: Open**, or press **Dispatcher** in the status bar.
 
-If `claude` is not at `~/.local/bin/claude` (`claude.exe` on Windows), set `sessionDispatcher.claudePath`.
+The extension uses `~/.local/bin/claude` (`claude.exe` on Windows), else `claude` on PATH. Set
+`sessionDispatcher.claudePath` for anything else.
 
 ## What it runs
 

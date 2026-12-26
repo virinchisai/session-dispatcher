@@ -2,6 +2,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Job } from '../types'
+import { python } from './python'
 
 const AGENTS = ['reviewer', 'investigator', 'advisor', 'doctor', 'patcher']
 // events.py looks for gh in the same places. shortcut: a gh installed elsewhere works only as plain `gh`.
@@ -115,7 +116,7 @@ async function says($: EngineInterface, python: string, question: 'inside' | 'ch
 export const runsPost = (command: string) => /\bhooks\b[\s\S]*\bpost\.py\b|\bevents\.(post\w*|review|comment|as_user)\b|\bpost_by_hand\b|\bimport post\b|\bfrom events import\b/i.test(command)
 
 /** The agents of github-watch can read and nothing else, whatever the permission mode. The patcher can also edit in its own checkout. */
-export function guard(on: Parameters<Register>[0], plugin: string, python: string) {
+export function guard(on: Parameters<Register>[0], plugin: string) {
   on('tool.call', async ($, e, next) => {
     // Posting a draft is the user's two presses on the page: no session or agent runs it.
     if (['Bash', 'PowerShell'].includes(e.tool) && runsPost(String((e as { command?: unknown }).command))) return { deny: 'Only the Drafts tab posts a draft, after the user confirms it there.' }
@@ -124,11 +125,11 @@ export function guard(on: Parameters<Register>[0], plugin: string, python: strin
     if (!role) return next(e)
     const { command = '', file_path = '' } = e as { command?: unknown; file_path?: unknown }
     if (role === 'patcher' && ['Edit', 'Write'].includes(e.tool)) {
-      return (await says($, python, 'inside', String(file_path))) ? next(e) : { deny: 'The patcher edits only inside the worktree it was given, and no .git, .claude or .vscode there.' }
+      return (await says($, await python($), 'inside', String(file_path))) ? next(e) : { deny: 'The patcher edits only inside the worktree it was given, and no .git, .claude or .vscode there.' }
     }
     if (e.tool === 'Bash' && isRead(String(command))) {
       for (const folder of gitFolders(String(command))) {
-        if (!(await says($, python, 'checkout', folder))) return { deny: `git -C takes the full path of a clone in the project folders, not ${folder}` }
+        if (!(await says($, await python($), 'checkout', folder))) return { deny: `git -C takes the full path of a clone in the project folders, not ${folder}` }
       }
       return next(e)
     }

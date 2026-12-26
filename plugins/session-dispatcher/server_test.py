@@ -53,6 +53,8 @@ assert status('/shot', token=secret, body=b'{"name": "../../etc/hosts"}') == 404
 assert status('/off', token='wrong') == 403
 assert status('/off', token=secret, host='evil.example') == 403
 assert status('/', host='evil.example', post=False) == 403
+assert status('/', host='127.0.0.1.evil.example:80', post=False) == 403
+assert status('/', host='localhost:5000', post=False) == 200  # a forwarded port, as in VS Code Remote
 assert status('/rm', token=secret) == 404
 assert status('/off', token=secret, post=False) == 404
 bare = lambda: [{key: value for key, value in one.items() if key != 'n'} for one in seen]

@@ -52,7 +52,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Path to the claude command. Empty: ~/.local/bin/claude"
+          "description": "Path to the claude command. Empty: ~/.local/bin/claude, else claude on PATH"
         }
       }
     }

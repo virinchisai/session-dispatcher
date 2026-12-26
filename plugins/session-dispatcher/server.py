@@ -53,8 +53,8 @@ SHOT = re.compile(r'(screenshot|screen shot|cleanshot|bildschirmfoto|capture d.Ã
 
 
 def shot_folder():
-    """Where macOS saves screenshots: its own setting when set, the Desktop when not."""
-    if os.name == 'nt':
+    """Where screenshots are saved: on macOS its own setting; elsewhere Pictures/Screenshots; else the Desktop."""
+    if sys.platform != 'darwin':
         folder = os.path.expanduser('~/Pictures/Screenshots')
         return folder if os.path.isdir(folder) else os.path.expanduser('~/Desktop')
     try:
@@ -63,7 +63,7 @@ def shot_folder():
         if ran.returncode == 0 and os.path.isdir(folder):
             return folder
     except (OSError, subprocess.SubprocessError):
-        pass  # no `defaults`: not a Mac
+        pass
     return os.path.expanduser('~/Desktop')
 
 
@@ -86,8 +86,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def local(self):
-        # A rebound DNS name reaches 127.0.0.1 but carries its own Host.
-        return self.headers.get('Host') == f'127.0.0.1:{self.server.server_address[1]}'
+        # A rebound DNS name reaches 127.0.0.1 but carries its own Host. VS Code Remote forwards from another port.
+        return re.fullmatch(r'(127\.0\.0\.1|localhost):\d+', self.headers.get('Host', '')) is not None
 
     def reply(self, code, kind, text):
         self.give(code, f'{kind}; charset=utf-8', text.encode())
@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(path, 'rb') as file:
                 body = file.read()
         except OSError as err:
-            return self.reply(200, 'application/json', json.dumps({'error': f'Cannot read the screenshot folder: {err.strerror}'}))
+            return self.reply(200, 'application/json', json.dumps({'error': f'Cannot read the screenshot folder {err.filename}: {err.strerror}'}))
         self.give(200, PICTURES[os.path.splitext(path)[1].lower()], body)
 
 

@@ -24,7 +24,7 @@ function show(body, script = '') {
   const nonce = crypto.randomBytes(16).toString('base64')
   panel.webview.html = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; frame-src http://127.0.0.1:*; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
+  content="default-src 'none'; frame-src http://127.0.0.1:* http://localhost:*; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
 <style>html,body{margin:0;padding:0;height:100%}iframe{border:0;width:100%;height:100vh;display:block}
 .msg{padding:16px}
 /* The framed page takes light or dark from here, not from the operating system. */
@@ -70,8 +70,9 @@ async function start(context) {
   const cwd = context.globalStorageUri.fsPath
   fs.mkdirSync(cwd, { recursive: true })
   show('<div class="msg">Starting…</div>')
-  const claude =
-    vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath') || path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')
+  const name = process.platform === 'win32' ? 'claude.exe' : 'claude'
+  const local = path.join(os.homedir(), '.local', 'bin', name)
+  const claude = vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath') || (fs.existsSync(local) ? local : name)
   const check = await installed(claude, cwd)
   if (mine !== attempt || !panel) return // closed or restarted meanwhile
   if (!check.found) {
@@ -84,7 +85,7 @@ async function start(context) {
   let out = ''
   let err = ''
   let url
-  proc.stdout.on('data', chunk => {
+  proc.stdout.on('data', async chunk => {
     if (url) return // keep draining
     out += chunk
     url = out.match(/http:\/\/127\.0\.0\.1:\d+\/#[\w-]+/)?.[0]
@@ -93,8 +94,17 @@ async function start(context) {
     if (!url) return
     out = ''
     clearTimeout(timer)
+    let src = url
+    // Remote (WSL, SSH, a container): the server is on that side, the webview on this one.
+    if (vscode.env.remoteName) {
+      const [base, token] = url.split('#')
+      const outside = await vscode.env.asExternalUri(vscode.Uri.parse(base)).then(undefined, () => undefined)
+      if (!outside) return fail(proc, `VS Code could not forward ${base} to this window.`)
+      if (proc !== child) return
+      src = `${outside.toString(true).replace(/\/?$/, '/')}#${token}`
+    }
     show(
-      `<iframe src="${url}" allow="clipboard-write"></iframe>`,
+      `<iframe src="${src}" allow="clipboard-write"></iframe>`,
       `addEventListener('message', event => {
          if (event.data && typeof event.data.open === 'string') vscode.postMessage({ open: event.data.open })
        })`,

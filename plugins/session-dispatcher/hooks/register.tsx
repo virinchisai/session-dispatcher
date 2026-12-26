@@ -3,10 +3,12 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { BoardRow, Step, View } from '../types'
 import { draftRows, guard, jobs, newEvents, noteUsage, setStudy, study, WATCH_MS } from './github'
+import { findPython, forgetPython, python, windows } from './python'
 
 const NAME = 'session-dispatcher'
 const PASS = `/${NAME}:dispatch`
 const NOT_CONFIGURED = `Set your project folders first: /plugin configure ${NAME}@${NAME}`
+const NO_PYTHON = 'Python 3 was not found. Install it (Windows: python.org with Add to PATH; Linux and WSL: sudo apt install python3), then run /session-dispatcher again.'
 const HOUR = 60 * 60_000
 const LOCK_MS = 2 * 60_000
 const REFRESH_MS = 30_000
@@ -52,7 +54,17 @@ const list = (value: unknown) =>
     .map(part => part.trim())
     .filter(Boolean)
 
-const windows = async ($: EngineInterface) => (await $.env.get('OS')) === 'Windows_NT'
+/** The error in words: a missing Python is the one the user can fix. */
+const why = async ($: EngineInterface, err: unknown) => ((await findPython($)) ? String(err) : NO_PYTHON)
+
+/** What the user still has to set up; '' when nothing. */
+async function unready($: EngineInterface, cfg: Config): Promise<string> {
+  if (cfg.folders.length === 0) return NOT_CONFIGURED
+  const gone: string[] = []
+  for (const folder of cfg.folders) if (!(await $.fs.exists(folder).catch(() => true))) gone.push(folder)
+  if (gone.length === 0) return ''
+  return `Project folder not found on this machine: ${gone.join(', ')}. Write it as this system does (in WSL: /home/... or /mnt/c/...) with /plugin configure ${NAME}@${NAME}`
+}
 
 /** Windows paths compare with either slash, in any case. */
 const flat = (path: string) => {
@@ -66,9 +78,9 @@ async function config($: EngineInterface): Promise<Config> {
   const claudeDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`
   let claude = String(options.claudePath ?? '').trim()
   if (!claude) {
-    const local = `${home}/.local/bin/claude`
-    const found = win ? await $.fs.exists(`${local}.exe`) : (await $.process.run(['/bin/test', '-x', local])).exitCode === 0
-    claude = found ? (win ? `${local}.exe` : local) : 'claude'
+    // Not /bin/test: some Linux systems have none, and a command that cannot start throws.
+    const local = `${home}/.local/bin/claude${win ? '.exe' : ''}`
+    claude = (await $.fs.exists(local).catch(() => false)) ? local : 'claude'
   }
   return {
     folders: list(options.folders).map(one => one.replace(/^~(?=[\\/]|$)/, home).replace(/(?<=.)[\\/]+$/, '')),
@@ -89,7 +101,7 @@ const within = (folders: string[], cwd: string) =>
 
 /** The bundled skill reads this: it cannot see the plugin's options. */
 async function share($: EngineInterface, cfg: Config) {
-  const make = (await windows($)) ? ['python3', '-I', '-c', 'import os,sys;os.makedirs(sys.argv[1],exist_ok=True)', cfg.state] : ['mkdir', '-p', cfg.state]
+  const make = (await windows($)) ? [await python($), '-I', '-c', 'import os,sys;os.makedirs(sys.argv[1],exist_ok=True)', cfg.state] : ['mkdir', '-p', cfg.state]
   await $.process.run(make, { cwd: $.plugin.root })
   const { folders, repos, user, exclude, claude, study } = cfg
   await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude, study }, null, 2)}\n`)
@@ -199,7 +211,7 @@ async function openSession($: EngineInterface): Promise<string> {
   const cfg = await config($)
   const [folder] = cfg.folders
   if (!folder) return NOT_CONFIGURED
-  if (await windows($)) return 'New session is macOS only. Open one yourself in a project folder.'
+  if ((await windows($)) || !(await $.fs.exists('/usr/bin/osascript').catch(() => false))) return 'New session is macOS only. Open one yourself in a project folder.'
   const name = `worker-${Math.floor((await $.clock.now()) / 1000) % 100_000}`
   // Folder and path are passed as arguments and quoted by AppleScript, never spliced into the script.
   const script = [
@@ -297,7 +309,7 @@ function pace(all: Step[]) {
 
 /** find, tail and head, which Windows does not have. */
 const unix = async ($: EngineInterface, argv: string[]) =>
-  $.process.run((await windows($)) ? ['python3', '-I', `${$.plugin.root}/hooks/files.py`, ...argv] : argv, { cwd: $.plugin.root })
+  $.process.run((await windows($)) ? [await python($), '-I', `${$.plugin.root}/hooks/files.py`, ...argv] : argv, { cwd: $.plugin.root })
 
 async function office($: EngineInterface, to = '') {
   const cfg = await config($)
@@ -335,7 +347,7 @@ async function act($: EngineInterface, { action, to, text }: Request): Promise<s
   if (action === 'off') return `Stopped ${await turnOff($)}.`
   if (action === 'pass') return runPass($)
   if (action === 'new') return openSession($)
-  if (action === 'study') return setStudy($, 'python3', to)
+  if (action === 'study') return setStudy($, await python($), to)
   return 'Refreshed.'
 }
 
@@ -385,9 +397,9 @@ async function load($: EngineInterface): Promise<View> {
     claims: (claimed ?? [])
       .map(([item = '', session = '', , status = '']) => ({ item, session, status }))
       .filter(claim => claim.status !== 'done' && claim.status !== 'dropped'),
-    setup: cfg.folders.length > 0 ? '' : NOT_CONFIGURED,
+    setup: await unready($, cfg),
     repos: cfg.repos,
-    canOpen: cfg.folders.length > 0 && !(await windows($)) && (await $.process.run(['/bin/test', '-x', '/usr/bin/osascript'])).exitCode === 0,
+    canOpen: cfg.folders.length > 0 && !(await windows($)) && (await $.fs.exists('/usr/bin/osascript').catch(() => false)),
     sessions: sessionsOf(cfg, all),
     dispatcher: boss?.sessionId ? { id: boss.sessionId, kind: boss.kind ?? '' } : null,
   }
@@ -430,7 +442,7 @@ async function ownWork($: EngineInterface, state: string): Promise<string[]> {
   const held = await $.fs.read(`${state}/work.json`).then(text => JSON.parse(String(text))).catch(() => ({}))
   if (!looking && !(Date.now() - Date.parse(held.at) < 600_000)) {
     looking = true
-    void $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'work'], { cwd: $.plugin.root, timeoutMs: 120_000 }).catch(() => undefined).finally(() => { looking = false })
+    void $.process.run([await python($), '-I', `${$.plugin.root}/skills/github-watch/events.py`, 'work'], { cwd: $.plugin.root, timeoutMs: 120_000 }).catch(() => undefined).finally(() => { looking = false })
   }
   return held.own ?? []
 }
@@ -442,11 +454,11 @@ async function answer($: EngineInterface, request: Request) {
       const cfg = await config($)
       const own = await ownWork($, cfg.state)
       const seats = await office($, request.to)
-      return { office: seats, jobs: await jobs($, 'python3', cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo), own }
+      return { office: seats, jobs: await jobs($, await python($), cfg.state, seats), usage: await $.fs.read(`${cfg.state}/usage.json`).then(text => JSON.parse(String(text))).catch(() => ({})), racks: cfg.repos.map(repo => repo.split('/')[1] ?? repo), own }
     }
     // Read when one of the other tabs is open.
     if (request.action === 'desk' || request.action === 'work') {
-      const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/skills/github-watch/events.py`, request.action], { cwd: $.plugin.root })
+      const ran = await $.process.run([await python($), '-I', `${$.plugin.root}/skills/github-watch/events.py`, request.action], { cwd: $.plugin.root })
       if (ran.exitCode !== 0) throw new Error(ran.stderr.slice(-200))
       return request.action === 'work' ? { work: JSON.parse(ran.stdout) } : { desk: JSON.parse(ran.stdout) }
     }
@@ -469,7 +481,7 @@ let web: Promise<string> | undefined
 
 /** Starts server.py, answers its requests until it exits, resolves with the link. */
 async function serve($: EngineInterface): Promise<string> {
-  const { token: child } = await $.process.open({ argv: ['python3', '-I', `${$.plugin.root}/server.py`], cwd: $.plugin.root })
+  const { token: child } = await $.process.open({ argv: [await python($), '-I', `${$.plugin.root}/server.py`], cwd: $.plugin.root })
   const out = lines($, child)
   const first = await out.next()
   if (first.done) throw new Error('server.py exited before printing its link')
@@ -494,9 +506,9 @@ const linkLine = ($: EngineInterface) => {
   web ??= serve($)
   return web.then(
     url => `Browser: ${url}`,
-    (err: unknown) => {
+    async (err: unknown) => {
       web = undefined
-      return `No browser link: ${String(err)}`
+      return `No browser link: ${await why($, err)}`
     },
   )
 }
@@ -518,7 +530,7 @@ const tick = ($: EngineInterface) =>
 async function watchGitHub($: EngineInterface) {
   const cfg = await config($)
   if (!cfg.watch || cfg.repos.length === 0) return
-  const count = await newEvents($, 'python3')
+  const count = await newEvents($, await python($))
   if (count === 0) return
   const dispatcher = dispatcherOf(await agents($), cfg.folders)
   const sent = dispatcher?.sessionId
@@ -534,14 +546,15 @@ const watchTick = ($: EngineInterface) =>
   watchGitHub($).catch((err: unknown) => $.ui.toast(`session dispatcher: GitHub watch: ${String(err)}`))
 
 const studyTick = ($: EngineInterface) =>
-  study($, 'python3').catch((err: unknown) => $.ui.toast(`session dispatcher: study: ${String(err)}`))
+  python($).then(py => study($, py)).catch((err: unknown) => $.ui.toast(`session dispatcher: study: ${String(err)}`))
 
 export const register: Register = (on, given) => {
   options = given
+  forgetPython()
   // Runs only while the pane is open.
   let timer: { cancel: () => void } | undefined
   let state = ''  // set in a session of a project folder
-  guard(on, NAME, 'python3')
+  guard(on, NAME)
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -574,18 +587,21 @@ export const register: Register = (on, given) => {
       // Answer with the reason: a thrown hook is dropped and the user sees nothing.
       return { text: await turnOn($).then(said => `Dispatcher: ${said}.`, (err: unknown) => String(err)) }
     const cfg = await config($)
-    await share($, cfg)
+    // A thrown hook shows nothing at all: answer with the reason.
+    const failed = await share($, cfg).then(() => '', (err: unknown) => why($, err))
+    if (failed) return { text: failed }
+    const setup = await unready($, cfg)
     await refresh($)
     const opened = await $.ui.open({ id: NAME, title: 'Session Dispatcher' })
     if (opened.isPlaced) {
       timer?.cancel()
       timer = $.clock.every(REFRESH_MS, () => void refresh($))
-      return { text: `Dispatcher pane opened.\n${await linkLine($)}` }
+      return { text: `Dispatcher pane opened.\n${await linkLine($)}${setup && `\n${setup}`}` }
     }
     const board = await $.fs.read(`${cfg.state}/board.md`).then(String, () => 'No board yet.')
     const status = (await $.store.get('on')) !== true ? 'off' : (await running($)).length > 0 ? 'running' : 'not running'
     const link = await linkLine($)
-    return { text: `Dispatcher: ${status}\n${link}\n(No pane here: ${opened.reason})\n\n${board}` }
+    return { text: `Dispatcher: ${status}\n${link}\n${setup && `${setup}\n`}(No pane here: ${opened.reason})\n\n${board}` }
   })
 
   on('ui.close', async ($, e, next) => {

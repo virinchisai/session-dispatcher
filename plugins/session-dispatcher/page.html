@@ -419,7 +419,8 @@ function draw({ view: next, note, error }) {
       ...(view.canOpen ? [button('New session', press('new'))] : []),
       button('Refresh', press('view')),
     )
-    at('note').textContent = view.setup || note
+    at('note').textContent = [view.setup, note].filter(Boolean).join(' · ')
+    at('empty').textContent = view.setup || 'No sessions are open in your project folders. Open one and it arrives by elevator.'
 
     const words = one => `${one.session} ${one.status} ${one.item} ${one.needs}`
     const asks = unanswered()
