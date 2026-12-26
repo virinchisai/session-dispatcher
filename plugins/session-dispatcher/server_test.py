@@ -8,6 +8,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+from unittest import mock
 
 server = subprocess.Popen(
     [sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server.py')],
@@ -113,4 +114,29 @@ with tempfile.TemporaryDirectory() as folder:
         assert list(json.load(res)) == ['error']
     web.shutdown()
     web.server_close()
+# Where screenshots are looked for, per system (simulated).
+spec.loader.exec_module(page)
+with tempfile.TemporaryDirectory() as pictures:
+    os.mkdir(os.path.join(pictures, 'Screenshots'))
+    for system, env, answers in (
+        ('win32', {}, {'powershell.exe': pictures}),
+        ('linux', {'WSL_DISTRO_NAME': 'Ubuntu'}, {'powershell.exe': 'C:\\Users\\dev\\OneDrive\\Pictures', 'wslpath': pictures}),
+        ('linux', {}, {'xdg-user-dir': pictures}),
+    ):
+        page.pictures_folder.cache_clear()
+        with mock.patch.object(page.sys, 'platform', system), mock.patch.dict(os.environ, env, clear=not env and system == 'linux'), \
+             mock.patch.object(page, 'said', lambda *argv: answers.get(argv[0], '')):
+            if not env:
+                os.environ.pop('WSL_DISTRO_NAME', None)
+            assert page.shot_folder() == os.path.join(pictures, 'Screenshots'), (system, env)
+    # WSL without a Screenshots folder: the Windows Pictures folder, not the Linux Desktop.
+    page.pictures_folder.cache_clear()
+    bare = os.path.join(pictures, 'Screenshots')
+    with mock.patch.object(page.sys, 'platform', 'linux'), mock.patch.dict(os.environ, {'WSL_DISTRO_NAME': 'Ubuntu'}), \
+         mock.patch.object(page, 'said', lambda *argv: bare):
+        assert page.shot_folder() == bare
+    # No tool answers: the home folders.
+    page.pictures_folder.cache_clear()
+    with mock.patch.object(page.sys, 'platform', 'linux'), mock.patch.object(page, 'said', lambda *argv: ''):
+        assert page.pictures_folder() == os.path.expanduser('~/Pictures')
 print('server.py ok', file=sys.stderr)

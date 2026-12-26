@@ -33,6 +33,7 @@ async function framed(remoteName) {
     const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} })
     proc.stdin = Object.assign(new EventEmitter(), {
       write: () => setImmediate(() => proc.stdout.emit('data', 'Browser: http://127.0.0.1:5000/#tok')),
+      end() {},
     })
     return proc
   }
@@ -54,4 +55,18 @@ test('a local window frames the link as it is', async () => {
 
 test('a remote window frames the forwarded link with the token', async () => {
   assert.equal(await framed('wsl'), 'http://localhost:6000/#tok')
+})
+
+test('claude is found on each system; only a Windows .cmd needs a shell', () => {
+  const load = Module._load
+  Module._load = (name, ...rest) => (name === 'vscode' ? {} : load(name, ...rest))
+  const { findClaude } = require('./extension.js')
+  Module._load = load
+  const none = () => false
+  assert.deepEqual(findClaude('', 'linux', {}, '/h', none), { claude: 'claude', shell: false })
+  assert.deepEqual(findClaude('', 'win32', {}, '/h', none), { claude: 'claude.exe', shell: false })
+  // Simulated with this system's separators: an npm install leaves only claude.cmd on PATH.
+  const cmd = require('node:path').join('npm dir', 'claude.cmd')
+  assert.deepEqual(findClaude('', 'win32', { Path: 'npm dir' }, '/h', file => file === cmd), { claude: `"${cmd}"`, shell: true })
+  assert.deepEqual(findClaude('/x/claude.cmd', 'linux', {}, '/h', none), { claude: '/x/claude.cmd', shell: false })
 })

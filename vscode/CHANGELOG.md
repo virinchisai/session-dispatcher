@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- New session works on Windows, Linux and WSL; claude is found when installed as claude.cmd.
+- Use it with plugin 0.10.0, which also blocks drafts that hold a secret before posting.
+
 ## 0.3.2
 
 - README: how to update, and which Python names work on Windows.

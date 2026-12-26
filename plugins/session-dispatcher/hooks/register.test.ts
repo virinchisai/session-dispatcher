@@ -31,7 +31,7 @@ const RUN = [
   .map(one => (typeof one === 'string' ? one : JSON.stringify(one)))
   .join('\n')
 
-type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string>; gone?: string[]; pythons?: string[] }
+type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string>; gone?: string[]; pythons?: string[]; noWindow?: string; run?: string }
 
 // On Windows the engine hands a path to fs as C:\\home\\dev\\...: compare it in one spelling.
 const posix = (path: string) => path.replaceAll('\\', '/').replace(/^[A-Za-z]:/, '')
@@ -68,10 +68,13 @@ function world($: any, on: any, setup: Setup = {}) {
     if (setup.startThrows && e.argv.includes('--bg')) throw new Error('no such folder')
     if (setup.startError && e.argv.includes('--bg'))
       return { value: { exitCode: 1, stdout: '', stderr: setup.startError, isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv.some((part: string) => part.endsWith('terminal.py')))
+      return { value: { exitCode: setup.noWindow ? 1 : 0, stdout: setup.noWindow ?? 'Opened worker-1 in a new window.\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv.includes('scan')) return out(JSON.stringify(setup.scan))
     if (e.argv.includes('study')) return out(JSON.stringify({ skipped: 'agents have work' }))
-    if (e.argv[0] === 'find') return out(e.argv.includes('-mmin') ? '' : '/p/mine.jsonl\n')
-    if (e.argv[0] === 'tail') return out(RUN)
+    const tool = e.argv[2]?.endsWith('files.py') ? e.argv[3] : e.argv[0] // Windows goes through files.py
+    if (tool === 'find') return out(e.argv.includes('-mmin') ? '' : '/p/mine.jsonl\n')
+    if (tool === 'tail') return out(setup.run ?? RUN)
     return out(JSON.stringify(setup.agents ?? []))
   })
   on('session.send', (_: unknown, e: any) => {
@@ -169,14 +172,17 @@ test('on Windows either slash and any case are one folder, and files are read th
     { name: 'work', kind: 'interactive', pid: 2, cwd: 'c:\\users\\dev\\Acme\\web', status: 'idle', sessionId: 'mine' },
     { name: 'other', kind: 'interactive', pid: 3, cwd: 'C:\\Users\\dev\\acme-old', sessionId: 'outside' },
   ]
-  const w = world($, on, { agents, env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\dev' }, requests: [{ action: 'view' }, { action: 'office' }] })
+  const run = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e', name: 'Edit', input: { file_path: 'C:\\Users\\dev\\acme\\a.ts' } }] } })
+  const w = world($, on, { agents, run, env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\dev' }, requests: [{ action: 'view' }, { action: 'office' }] })
   await w.command()
   await settle()
   const view = w.replies[0]?.view
   expect(view.sessions.map((one: any) => [one.id, one.cwd])).toEqual([['mine', 'c:/users/dev/Acme/web']])
-  expect(view.canOpen).toBe(false)
+  expect(view.canOpen).toBe(true)
   expect(w.calls.some(argv => argv[0] === 'python3' && argv[2]?.endsWith('/hooks/files.py') === true && argv[3] === 'find')).toBe(true)
   expect(w.calls.some(argv => argv[0] === 'find' || argv[0] === '/bin/test')).toBe(false)
+  // The page names what two have in common by the part after the last slash.
+  expect(w.replies[1]?.office[0]?.touched.map((one: any) => one.what)).toEqual(['C:/Users/dev/acme/a.ts'])
 })
 
 test('on Windows the Python that works is the one that runs', ON, async ($, on) => {
@@ -256,6 +262,26 @@ test('New session passes a hostile folder as an argument, not as script', { opti
   expect(open?.some(part => part.includes('quoted form of (item 1 of argv)') && !part.includes(HOME))).toBe(true)
 })
 
+test('New session on Linux and Windows goes through terminal.py', ON, async ($, on) => {
+  const w = world($, on, { gone: ['/usr/bin/osascript', '/.local/bin/claude'], requests: [{ action: 'new' }] })
+  await w.command()
+  await settle()
+  const open = w.calls.find(argv => argv.some(part => part.endsWith('terminal.py')))
+  expect(open?.slice(-3, -2)[0]?.startsWith('worker-')).toBe(true)
+  expect(open?.slice(-2)).toEqual([`${HOME}/acme`, 'claude'])
+  expect(w.calls.some(argv => argv[0] === '/usr/bin/osascript')).toBe(false)
+  expect(w.replies.at(-1)?.note?.startsWith('Opened worker-1 in a new window.')).toBe(true)
+  expect(w.replies.at(-1)?.view?.canOpen).toBe(true)
+})
+
+test('where no window can open, New session says what to run', ON, async ($, on) => {
+  const w = world($, on, { gone: ['/usr/bin/osascript'], noWindow: "No terminal window can be opened here. Run: cd /a && claude --name worker-1\n", requests: [{ action: 'new' }] })
+  await w.command()
+  await settle()
+  expect(w.replies.at(-1)?.note).toBe('No terminal window can be opened here. Run: cd /a && claude --name worker-1')
+  expect(w.replies.at(-1)?.view?.canOpen).toBe(true)
+})
+
 test('the office shows commands and what is running, without results, thinking or outside sessions', ON, async ($, on) => {
   const w = world($, on, { agents: SESSIONS, requests: [{ action: 'office', to: 'outside' }] })
   await w.command()
@@ -295,7 +321,14 @@ test('a changed option reaches config.json at session start, starting nothing', 
   const w = world($, on)
   await w.start()
   expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').exclude).toEqual(['private'])
+  expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').secretCheck).toBe(true)
   expect(w.spawns()).toBe(0)
+})
+
+test('the secret check can be switched off', { options: { ...ON.options, secretCheck: false } }, async ($, on) => {
+  const w = world($, on)
+  await w.start()
+  expect(JSON.parse(w.written[`${HOME}/.claude/session-dispatcher/config.json`] ?? '{}').secretCheck).toBe(false)
 })
 
 const WATCH = { options: { ...ON.options, watch: true, githubUser: 'ann' } }

@@ -76,6 +76,7 @@
   summary { cursor: pointer }
   .card { border: 1px solid var(--warn); border-radius: 8px; background: var(--lift); padding: 8px 10px; margin-bottom: 6px }
   .card .item { font-weight: 600 }
+  .card .alert { color: var(--warn); font-weight: 600 }
   .room { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding: 4px }
   .room h4 { margin: 0; padding: 4px 6px; font-size: 13px; overflow-wrap: anywhere }
   .pick { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; white-space: normal; border-color: transparent; background: none; padding: 5px 6px }
@@ -627,7 +628,7 @@ const SHEETS = {
         aim(view.dispatcher?.id, `Change the ${one.thread ? `${one.agent} draft for ${one.thread}` : `draft in ${one.title}`}, do not post it: `)
       }, 'change ' + one.title + key)
       return group('card', el('b', `${one.thread} ${one.title}`), el('p', `${one.agent} · ${clock(one.at)}`, 'soft'),
-        el('pre', one.post || one.text, 'wrap'), el('p', one.post ? `Approving posts this as ${{ APPROVE: 'an approving review', REQUEST_CHANGES: 'a review asking for changes', COMMENT: 'a comment review' }[one.event] ?? 'a comment'} on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change,
+        el('pre', one.post || one.text, 'wrap'), ...(one.warn ? [el('p', one.warn, 'alert')] : []), el('p', one.post ? `Approving posts this as ${{ APPROVE: 'an approving review', REQUEST_CHANGES: 'a review asking for changes', COMMENT: 'a comment review' }[one.event] ?? 'a comment'} on ${one.to}.` : 'Not postable from here: approve it in the Dispatcher chat.', 'soft'), group('acts', ...(one.post ? [post] : []), change,
           button('Clear item', () => { answered.add(cleared(one)); keepAnswered(); drawSheet() }, 'clear ' + cleared(one))))
     }), ...(waiting.length ? [] : [el('p', 'No drafts are waiting.', 'soft')]))]
   },

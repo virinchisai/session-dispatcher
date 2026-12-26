@@ -38,6 +38,7 @@ type Config = {
   user: string
   watch: boolean
   study: boolean
+  secretCheck: boolean
   exclude: string[]
   claude: string
   permissionMode: string
@@ -88,6 +89,7 @@ async function config($: EngineInterface): Promise<Config> {
     user: String(options.githubUser ?? '').trim(),
     watch: options.watch === true || options.watch === 'true',
     study: options.study === true || options.study === 'true',
+    secretCheck: options.secretCheck !== false && options.secretCheck !== 'false',
     exclude: list(options.exclude).map(one => one.toLowerCase()),
     claude,
     permissionMode: String(options.permissionMode || 'default'),
@@ -103,8 +105,8 @@ const within = (folders: string[], cwd: string) =>
 async function share($: EngineInterface, cfg: Config) {
   const make = (await windows($)) ? [await python($), '-I', '-c', 'import os,sys;os.makedirs(sys.argv[1],exist_ok=True)', cfg.state] : ['mkdir', '-p', cfg.state]
   await $.process.run(make, { cwd: $.plugin.root })
-  const { folders, repos, user, exclude, claude, study } = cfg
-  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude, study }, null, 2)}\n`)
+  const { folders, repos, user, exclude, claude, study, secretCheck } = cfg
+  await $.fs.write(`${cfg.state}/config.json`, `${JSON.stringify({ folders, repos, user, exclude, claude, study, secretCheck }, null, 2)}\n`)
 }
 
 async function agents($: EngineInterface): Promise<Agent[]> {
@@ -206,13 +208,24 @@ async function runPass($: EngineInterface): Promise<string> {
   return sent.isDelivered ? 'Pass requested.' : `Not sent: ${sent.reason}`
 }
 
-/** A new interactive session in its own Terminal window, where the user can see it and approve. */
+/** macOS opens Terminal from here; Windows, Linux and WSL go through terminal.py. */
+const isMac = async ($: EngineInterface) => !(await windows($)) && (await $.fs.exists('/usr/bin/osascript').catch(() => false))
+
+const terminal = async ($: EngineInterface, ...args: string[]) =>
+  $.process.run([await python($), '-I', `${$.plugin.root}/hooks/terminal.py`, ...args], { cwd: $.plugin.root })
+
+/** A new interactive session in its own terminal window, where the user can see it and approve. */
 async function openSession($: EngineInterface): Promise<string> {
   const cfg = await config($)
   const [folder] = cfg.folders
   if (!folder) return NOT_CONFIGURED
-  if ((await windows($)) || !(await $.fs.exists('/usr/bin/osascript').catch(() => false))) return 'New session is macOS only. Open one yourself in a project folder.'
   const name = `worker-${Math.floor((await $.clock.now()) / 1000) % 100_000}`
+  const next = async () => ((await running($)).length > 0 ? 'Run pass now gives it work.' : `Run ${PASS} in your Dispatcher session to give it work.`)
+  if (!(await isMac($))) {
+    const ran = await terminal($, name, folder, cfg.claude)
+    const said = ran.stdout.trim() || `Not opened: ${ran.stderr.slice(-200)}`
+    return ran.exitCode === 0 ? `${said} ${await next()}` : said
+  }
   // Folder and path are passed as arguments and quoted by AppleScript, never spliced into the script.
   const script = [
     'on run argv',
@@ -222,9 +235,7 @@ async function openSession($: EngineInterface): Promise<string> {
   ]
   const ran = await $.process.run(['/usr/bin/osascript', ...script.flatMap(line => ['-e', line]), folder, cfg.claude, name])
   if (ran.exitCode !== 0) return `Not opened: ${ran.stderr.slice(0, 200)}`
-  const next =
-    (await running($)).length > 0 ? 'Run pass now gives it work.' : `Run ${PASS} in your Dispatcher session to give it work.`
-  return `Opened ${name} in Terminal. ${next}`
+  return `Opened ${name} in Terminal. ${await next()}`
 }
 
 /** A message from the page, only to a running session in the configured folders. */
@@ -302,7 +313,7 @@ function pace(all: Step[]) {
   // Files it edited and threads it wrote to: the page warns when two have one in common.
   const touched = tools.flatMap(one => {
     const what = /^(?:Edit|Write): ((?:\/|[A-Za-z]:[\\/])\S+)/.exec(one.text)?.[1] ?? /\bgh (?:pr|issue) (?:comment|review|merge|close) (\d+)/.exec(one.text)?.[1]?.replace(/^/, '#')
-    return what ? [{ what, at: one.time }] : []
+    return what ? [{ what: what.replaceAll('\\', '/'), at: one.time }] : [] // the page splits at /
   })
   return { since: (all.findLast(one => one.kind === 'prompt') ?? all[0])?.time ?? '', same: tools.length - 1 - other, touched }
 }
@@ -399,7 +410,7 @@ async function load($: EngineInterface): Promise<View> {
       .filter(claim => claim.status !== 'done' && claim.status !== 'dropped'),
     setup: await unready($, cfg),
     repos: cfg.repos,
-    canOpen: cfg.folders.length > 0 && !(await windows($)) && (await $.fs.exists('/usr/bin/osascript').catch(() => false)),
+    canOpen: cfg.folders.length > 0, // where no window can open, pressing it says what to run
     sessions: sessionsOf(cfg, all),
     dispatcher: boss?.sessionId ? { id: boss.sessionId, kind: boss.kind ?? '' } : null,
   }

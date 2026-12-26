@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('events', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'events.py'))
 ev = importlib.util.module_from_spec(spec)
@@ -362,4 +363,51 @@ with tempfile.TemporaryDirectory() as folder:
     ran = through('')
     assert ran.returncode == 127 and 'Python 3 was not found' in ran.stderr, ran.stderr
 
+# Windows: claude from an npm install is claude.cmd, which starts only by its full path (simulated).
+with tempfile.TemporaryDirectory() as folder:
+    ran = []
+    ev.write(f'{folder}/config.json', json.dumps({'claude': 'claude', 'study': True}))
+    ev.write(f'{folder}/usage.json', json.dumps({'five_hour': 1, 'seven_day': 1, 'at': ev.stamp(ev.now())}))
+    with mock.patch.object(ev.shutil, 'which', lambda name, **more: 'C:/npm/claude.cmd'), \
+         mock.patch.object(ev.subprocess, 'run', lambda argv, **more: ran.append(argv) or subprocess.CompletedProcess(argv, 0, '[]', '')):
+        ev.front(folder)
+        ev.study(folder)
+    assert [argv[:2] for argv in ran] == [['C:/npm/claude.cmd', 'agents'], ['C:/npm/claude.cmd', '-p']], ran
+
+# A draft holding a provider key is refused before anything is sent; keys are built here so scanners stay quiet.
+key = 'gh' + 'p_' + 'a1' * 20
+generic = 'pass' + 'word = "' + 'q7' * 8 + '"'
+for fake, kind in ((key, 'github-token'), ('sk-' + 'proj-' + 'ab_cd-' * 6, 'openai-key'), ('sk-' + 'svcacct-' + 'ab-cd_' * 6, 'openai-key'), ('sk-' + 'ant-' + 'a1' * 20, 'anthropic-key')):
+    assert ev.find_secrets({}, f'see {fake} here') == [kind], kind
+assert ev.find_secrets({'secretCheck': None}, key) and not ev.find_secrets({'secretCheck': False}, key), 'only false switches it off'
+for body, config, kind, blocked in ((key, {}, 'github-token', True), (generic, {}, 'generic-secret', False), (key, {'secretCheck': False}, '', False)):
+    with tempfile.TemporaryDirectory() as home:
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': home}):
+            folder = ev.state_dir()
+        os.makedirs(folder, exist_ok=True)
+        ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api'], **config}))
+        one = {'thread': 'api#1', 'kind': 'comment', 'agent': 'advisor', 'state': 'assigned', 'changed': '2026-01-01T00:00:00Z', 'title': 'T', 'url': 'https://github.com/acme/api/issues/1'}
+        ev.write(f'{folder}/events.json', json.dumps({'events': {'a': one}}))
+        ran = subprocess.run([sys.executable, '-I', spec.origin, 'draft', 'api#1', 'advisor'], input=f'DRAFT:\n{body}\n', capture_output=True, text=True, encoding='utf-8',
+                             env={**os.environ, 'CLAUDE_CONFIG_DIR': home}, check=True)
+        assert ran.stdout.strip().endswith('.md') and '\n' not in ran.stdout.strip(), 'stdout stays the path'
+        assert (kind in ran.stderr and body not in ran.stderr) if kind else not ran.stderr, ran.stderr
+        ev.write(f'{folder}/drafts/hand.md', f'## 2. #2: reply\n<!-- event: REPLY -->\n{body}\n')
+        shown = {one['agent']: one for one in ev.desk(folder)['drafts']}
+        assert all(kind in one['warn'] if kind else not one['warn'] for one in shown.values()), shown
+        assert all(body not in one['warn'] for one in shown.values())
+        sent = []
+        send = lambda *args: sent.append(args)
+        for act in (lambda: ev.post(folder, 'api#1', 'advisor', shown['advisor']['sum'], send),
+                    lambda: ev.post_by_hand(folder, 'acme/api#2', shown['file']['sum'], send)):
+            try:
+                act()
+                assert not blocked, 'a provider key is refused'
+            except SystemExit as err:
+                assert blocked and kind in str(err) and body not in str(err), err
+        assert len(sent) == (0 if blocked else 2), sent
+        if blocked:
+            with open(f'{folder}/events.json', encoding='utf-8') as file:
+                assert body not in file.read()
+            assert len(ev.desk(folder)['drafts']) == 2, 'both stay, to be fixed'
 print('events.py ok')

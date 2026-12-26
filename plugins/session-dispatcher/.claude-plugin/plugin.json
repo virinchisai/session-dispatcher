@@ -1,6 +1,6 @@
 {
   "name": "session-dispatcher",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "author": { "name": "session-dispatcher authors" },
   "description": "Hands GitHub work to your idle Claude Code sessions and shows what each one is doing, on a local web page",
   "license": "MIT",
@@ -29,6 +29,12 @@
       "title": "Study while idle",
       "description": "When no GitHub work waits, a small model reads the web and proposes a lesson for one agent. At most 3 runs in 24 hours, up to $0.50 each, and none once the session or weekly usage reaches 60%.",
       "default": false
+    },
+    "secretCheck": {
+      "type": "boolean",
+      "title": "Check drafts for secrets",
+      "description": "Refuse to post a draft that looks like it holds a provider key or private key, and warn on other likely secrets.",
+      "default": true
     },
     "githubUser": {
       "type": "string",

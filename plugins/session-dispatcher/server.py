@@ -1,4 +1,5 @@
 """Localhost page for the dispatcher mod. Holds no logic: each request goes to the mod over stdio."""
+import functools
 import json
 import os
 import queue
@@ -52,11 +53,37 @@ PICTURES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.
 SHOT = re.compile(r'(screenshot|screen shot|cleanshot|bildschirmfoto|capture d.écran|captura de pantalla|schermafbeelding|istantanea|スクリーンショット)', re.I)
 
 
+def said(*argv):
+    """What a system tool answers, or '' when it is not there or fails."""
+    try:
+        ran = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return ran.stdout.strip() if ran.returncode == 0 else ''
+
+
+@functools.lru_cache(maxsize=None)
+def pictures_folder():
+    """The Pictures folder, which Windows may keep in OneDrive and Linux may name in the user's language."""
+    wsl = os.environ.get('WSL_DISTRO_NAME')
+    if wsl or sys.platform == 'win32':  # in WSL the screenshots are taken on the Windows side
+        folder = said('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('MyPictures')")
+        if wsl and folder:
+            folder = said('wslpath', '-u', folder)
+    else:
+        folder = said('xdg-user-dir', 'PICTURES')
+    return folder or os.path.expanduser('~/Pictures')
+
+
 def shot_folder():
     """Where screenshots are saved: on macOS its own setting; elsewhere Pictures/Screenshots; else the Desktop."""
     if sys.platform != 'darwin':
-        folder = os.path.expanduser('~/Pictures/Screenshots')
-        return folder if os.path.isdir(folder) else os.path.expanduser('~/Desktop')
+        folder = os.path.join(pictures_folder(), 'Screenshots')
+        if os.path.isdir(folder):
+            return folder
+        # WSL: the Linux Desktop holds no screenshots, so stay on the Windows side.
+        return pictures_folder() if os.environ.get('WSL_DISTRO_NAME') else os.path.expanduser('~/Desktop')
     try:
         ran = subprocess.run(['/usr/bin/defaults', 'read', 'com.apple.screencapture', 'location'], capture_output=True, text=True, timeout=5)
         folder = os.path.expanduser(ran.stdout.strip())

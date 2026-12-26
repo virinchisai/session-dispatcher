@@ -52,7 +52,18 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 | WSL | Not tested; expected to behave like Linux. |
 | Windows | Experimental. CI runs the automated tests; not yet tried in a real session. Needs [Git for Windows](https://git-scm.com/download/win). |
 
-The office, the page and the dispatcher are not macOS only. **New session** is: it opens Terminal.
+| Feature | macOS | Linux | WSL | Windows |
+| :- | :- | :- | :- | :- |
+| Office, page, dispatcher, GitHub watch | yes | yes | yes | yes, with Git for Windows |
+| **New session** | Terminal | the first terminal found (GNOME, Konsole, Xfce, kitty, Alacritty, foot, WezTerm, xterm and others); needs a display | Windows Terminal, else `cmd` | a new console window |
+| **Screenshots** room | the screenshot folder set in macOS | `Screenshots` in your Pictures folder, else the Desktop | the same folder on the Windows side, else Pictures there | `Screenshots` in your Pictures folder (also in OneDrive), else the Desktop |
+| **Speak** button | depends on the browser, not the system: it is hidden where the browser has no speech recognition | | | |
+
+Only macOS has been tried in a real session; the rest is covered by tests that simulate it. Where no terminal can be
+opened (for example over SSH), **New session** shows the command to run yourself. In WSL it also does so when a path
+holds one of `; & | < > ^ % ! "`.
+
+On Windows, install Claude Code with its native installer: an npm install (`claude.cmd`) is not tried with the plugin.
 Reports from Linux, WSL and Windows are welcome.
 
 **WSL:** install Claude Code, the plugin and `python3` inside WSL, and write project folders as WSL sees them
@@ -171,13 +182,23 @@ Turn on **Watch GitHub** in the plugin options to look every 5 minutes while a s
 Looking costs no model tokens. New events wake your dispatcher (or show a notice if none runs), and that does. The first
 look only sets the starting point.
 
+### Secrets in drafts
+
+Before a draft is posted from the Drafts tab, it is checked for keys that look like AWS, GitHub, Anthropic, OpenAI, Slack
+or live Stripe keys, a private key block, or a Google service account file. A match is not posted: the message names the
+kind, never the value, and the text is not changed. Something like `password = "..."` only warns. The warning shows on the
+draft's card and when the draft is saved. Turn it off with **Check drafts for secrets** in the plugin options.
+
+The check is a few regular expressions, so it can miss secrets and can flag text that only quotes a key header. Text that
+you or Claude post with `gh` directly from the chat is not checked.
+
 ## VS Code extension (optional)
 
 After the plugin is installed, build and install the extension:
 
     cd vscode
     npx @vscode/vsce package
-    code --install-extension session-dispatcher-0.3.2.vsix
+    code --install-extension session-dispatcher-0.3.3.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 

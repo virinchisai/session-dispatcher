@@ -48,11 +48,15 @@ Otherwise have one `general-purpose` subagent list, with `gh`, the user's open w
 
 Drop anything that belongs to someone else, is on hold, or is already claimed. Also drop every thread that `sh ${CLAUDE_SKILL_DIR}/../github-watch/events.sh list` shows: `github-watch` has it. A message that there are new GitHub events means: run the `github-watch` skill, then carry on. Assign only work that needs no local build: reviews, reply drafts, investigation, a written proposal. Anything that needs code changes goes on the board for the user to decide. Never invent work.
 
-### Open a session when none is free (macOS only)
+### Open a session when none is free
 
-If assignable items remain and no session answered FREE, open one (macOS only; elsewhere say the items wait for a free session), passing the first folder and the `claude` path as arguments:
+If assignable items remain and no session answered FREE, open one. On macOS, pass the first folder and the `claude` path as arguments:
 
     /usr/bin/osascript -e 'on run argv' -e 'tell application "Terminal" to do script "cd " & quoted form of (item 1 of argv) & " && " & quoted form of (item 2 of argv) & " --name " & (item 3 of argv)' -e 'tell application "Terminal" to activate' -e 'end run' "<folder>" "<claude>" worker-<HHMMSS>
+
+On Windows, Linux and WSL run this instead. It reads the folder and the `claude` path from `config.json`. Where `python3` is not Python 3, use `python` or `py -3`:
+
+    python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/terminal.py" worker-<HHMMSS>
 
 At most one per pass and 3 `worker-*` sessions at a time. Open none while a `worker-*` session is idle or unanswered, and never in `dry` mode. If the command is denied or fails, do not retry: add a board row whose `needs you` is `yes: open a session`.
 

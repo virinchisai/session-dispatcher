@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -I plugins/session-dispatcher/hooks/files_test.py
+      - run: python -I plugins/session-dispatcher/hooks/terminal_test.py
       - run: python -I plugins/session-dispatcher/server_test.py
       - run: python -I plugins/session-dispatcher/skills/github-watch/events_test.py
       - uses: actions/setup-node@v4

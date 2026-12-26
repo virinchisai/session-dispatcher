@@ -37,7 +37,7 @@ on what, who waits for you, who is free. Click a worker to see its last steps or
 - A dispatcher that hands waiting work to free sessions.
 - A GitHub watch with reviewer, investigator, advisor, patcher and doctor agents that stop at a draft.
 
-**New session** opens a terminal and works on macOS only.
+**New session** opens a terminal window on macOS, Linux (with a display), WSL and Windows.
 
 Credits and more in the [repository](https://github.com/virinchisai/session-dispatcher#readme).
 
@@ -58,7 +58,7 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 
 2. In VS Code, run **Session Dispatcher: Open**, or press **Dispatcher** in the status bar.
 
-The extension uses `~/.local/bin/claude` (`claude.exe` on Windows), else `claude` on PATH. Set
+The extension uses `~/.local/bin/claude` (`claude.exe` on Windows), else `claude` on PATH (on Windows also `claude.cmd` from an npm install). Set
 `sessionDispatcher.claudePath` for anything else.
 
 ## Updating

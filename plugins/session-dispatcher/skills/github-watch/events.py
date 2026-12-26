@@ -539,6 +539,7 @@ def study(folder):
            'Answer with the single most useful working rule for such an agent, as one plain English sentence of at most 200 characters, and the https address of the page it comes from.')
     schema = {'type': 'object', 'properties': {'rule': {'type': 'string'}, 'source': {'type': 'string'}}, 'required': ['rule', 'source'], 'additionalProperties': False}
     claude = read(f'{folder}/config.json', {}).get('claude') or 'claude'
+    claude = shutil.which(claude) or claude  # Windows: an npm install is claude.cmd, found only by its full path
     spent, found, why = 0, {}, ''
     with tempfile.TemporaryDirectory() as empty:  # not a project folder: nothing there to read or load
         try:
@@ -566,6 +567,44 @@ def sendable(text):
     """The part of a draft that would be posted: what follows its DRAFT: line."""
     parts = re.split(r'^[ \t]*DRAFT:[ \t]*$', text, flags=re.M)
     return textwrap.dedent(parts[-1]).strip() if len(parts) > 1 else ''
+
+
+# Copied from Threatgate, released under this license by its author. openai-key is widened here.
+SECRET_PATTERNS = [
+    ('aws-access-key', re.compile(r'\b(?:AKIA|ASIA)[0-9A-Z]{16}\b')),
+    ('private-key', re.compile(r'-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----')),
+    ('github-token', re.compile(r'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{50,}\b')),
+    ('anthropic-key', re.compile(r'\bsk-ant-[A-Za-z0-9_\-]{20,}')),
+    ('openai-key', re.compile(r'\bsk-(?:(?:proj|svcacct)-[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{32,}\b)')),
+    ('slack-token', re.compile(r'\bxox[abposr]-[A-Za-z0-9-]{10,}\b')),
+    ('stripe-key', re.compile(r'\b[rs]k_live_[A-Za-z0-9]{20,}\b')),
+    ('gcp-service-account', re.compile(r'"type"\s*:\s*"service_account"')),
+    ('generic-secret', re.compile(
+        r"""(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d|client[_-]?secret)\b["']?\s*[:=]\s*["']"""
+        r"""(?!\s*(?:\$\{|\{\{|<|changeme|example|dummy|test|xxx|\*\*\*))[^"'\s]{12,}["']""")),
+]
+
+
+def find_secrets(config, text):
+    """The kinds of secret `text` seems to hold, never the values; none when the check is off."""
+    if config.get('secretCheck') is False:
+        return []
+    return [kind for kind, pattern in SECRET_PATTERNS if pattern.search(text)]
+
+
+def secret_note(config, text):
+    """What to tell the user about `text`, or ''. A provider key blocks posting; a generic match only warns."""
+    kinds = find_secrets(config, text)
+    blocking = [kind for kind in kinds if kind != 'generic-secret']
+    if blocking:
+        return f"not posted: the draft seems to hold a secret ({', '.join(blocking)}). Remove it first."
+    return 'the draft may hold a secret (generic-secret). Check it before you approve.' if kinds else ''
+
+
+def refuse_secrets(config, body):
+    """Stops before anything is sent. Not redacted: the approval is for exactly the shown text."""
+    if any(kind != 'generic-secret' for kind in find_secrets(config, body)):
+        raise SystemExit(secret_note(config, body))
 
 
 # The doctor reports on the watch itself and the patcher leaves a diff: neither is a comment.
@@ -624,6 +663,7 @@ def post_by_hand(folder, thread, sum_, send=None):
         one = next((one for one in by_hand(folder, config.get('repos', [])) if one['sum'] == sum_ != '' and one['to'] == thread), None)
         if not one or sum_ in sent:
             raise SystemExit('the draft changed or was already posted: read it again')
+        refuse_secrets(config, one['post'])
         unsure = False
         try:
             (send or review)(config.get('user', ''), *thread.split('#'), one['post'], one['event'], one['commit'])
@@ -649,6 +689,7 @@ def post(folder, thread, agent, sum_, connect=None):
             body = sendable(file.read())
         if not body or digest(f'{where[0]}#{where[1]}', body) != sum_:
             raise SystemExit('the draft changed since it was shown: read it again')
+        refuse_secrets(config, body)
         unsure = False
         try:
             (connect or comment)(config.get('user', ''), *where, body)
@@ -711,8 +752,10 @@ def desk(folder):
                                    'post': sendable(text) if agent in POSTABLE and where else '', 'to': where, 'sum': digest(where, sendable(text))})
             except FileNotFoundError:
                 trouble.append(f'{thread}: the draft of {agent} is missing')
-    done = set(book.get('sent', []))
-    drafts += [one for one in by_hand(folder, read(f'{folder}/config.json', {}).get('repos', [])) if not one['sum'] or one['sum'] not in done]
+    done, config = set(book.get('sent', [])), read(f'{folder}/config.json', {})
+    drafts += [one for one in by_hand(folder, config.get('repos', [])) if not one['sum'] or one['sum'] not in done]
+    for one in drafts:
+        one['warn'] = secret_note(config, one['post'])
     runs = [one for one in book.get('log', []) if one['what'] == 'draft']
     ends = [one for one in book.get('log', []) if one['what'] in ('posted', 'dropped')]
     costs = []
@@ -839,7 +882,8 @@ def front(folder):
     """The office's records in short: sessions, board, drafts, trouble and the latest log lines."""
     config, book, shown = read(f'{folder}/config.json', {}), read(f'{folder}/events.json', {'events': {}}), desk(folder)
     try:
-        listed = json.loads(subprocess.run([config.get('claude') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude'), 'agents', '--json'],
+        claude = config.get('claude') or 'claude'
+        listed = json.loads(subprocess.run([shutil.which(claude) or os.path.expanduser('~/.local/bin/claude' if claude == 'claude' else claude), 'agents', '--json'],
                                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         listed = []
@@ -890,6 +934,9 @@ def main(args):
         os.makedirs(f'{folder}/drafts', exist_ok=True)
         write(draft_path(folder, *rest[:2]), text + '\n')
         print(draft_path(folder, *rest[:2]))
+        note = secret_note(read(f'{folder}/config.json', {}), sendable(text)) if rest[1] in POSTABLE else ''
+        if note:
+            print(f'warning: {note}', file=sys.stderr)
     elif command == 'done' and rest[1:] in (['posted'], ['posted', '--changed'], ['dropped'], ['relayed']):
         close(folder, *rest[:2], **({'changed': True} if '--changed' in rest else {}))
     elif command == 'worktree' and len(rest) in (1, 2):

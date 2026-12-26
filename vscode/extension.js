@@ -16,7 +16,23 @@ let child
 function stop() {
   const old = child
   child = undefined
+  // A claude.cmd runs under a shell, which kill() alone would end without ending claude: closing its input does.
+  old?.stdin?.end()
   old?.kill()
+}
+
+/** The command and whether it needs a shell: an npm install on Windows is claude.cmd, which Node starts no other way. */
+function findClaude(set, platform = process.platform, env = process.env, home = os.homedir(), exists = fs.existsSync) {
+  const win = platform === 'win32'
+  let claude = set
+  if (!claude) {
+    const names = win ? ['claude.exe', 'claude.cmd'] : ['claude']
+    const places = [path.join(home, '.local', 'bin'), ...(win ? String(env.Path ?? env.PATH ?? '').split(';').filter(Boolean) : [])]
+    claude = places.flatMap(place => names.map(name => path.join(place, name))).find(exists) ?? names[0]
+  }
+  const shell = win && /\.(cmd|bat)$/i.test(claude)
+  // The arguments given with a shell are our own constants; only the path needs quotes.
+  return { claude: shell ? `"${claude}"` : claude, shell }
 }
 
 function show(body, script = '') {
@@ -49,9 +65,9 @@ function fail(proc, why) {
 }
 
 // Asked before anything is sent: without the plugin, the slash command would reach the model as a prompt.
-function installed(claude, cwd) {
+function installed(claude, cwd, shell) {
   return new Promise(done => {
-    execFile(claude, ['plugin', 'list', '--json'], { cwd, timeout: 30_000 }, (error, stdout) => {
+    execFile(claude, ['plugin', 'list', '--json'], { cwd, shell, timeout: 30_000 }, (error, stdout) => {
       let found = false
       try {
         found = JSON.parse(stdout).some(one => String(one.id).startsWith('session-dispatcher@') && one.enabled !== false)
@@ -70,17 +86,16 @@ async function start(context) {
   const cwd = context.globalStorageUri.fsPath
   fs.mkdirSync(cwd, { recursive: true })
   show('<div class="msg">Starting…</div>')
-  const name = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  const local = path.join(os.homedir(), '.local', 'bin', name)
-  const claude = vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath') || (fs.existsSync(local) ? local : name)
-  const check = await installed(claude, cwd)
+  const { claude, shell } = findClaude(vscode.workspace.getConfiguration('sessionDispatcher').get('claudePath'))
+  const check = await installed(claude, cwd, shell)
   if (mine !== attempt || !panel) return // closed or restarted meanwhile
   if (!check.found) {
     const why = check.error?.code === 'ENOENT' ? `Could not start claude at ${claude}.` : INSTALL
     return message(why)
   }
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config']
-  const proc = spawn(claude, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] })
+  const options = { cwd, stdio: ['pipe', 'pipe', 'pipe'] }
+  const proc = shell ? spawn([claude, ...args].join(' '), { ...options, shell }) : spawn(claude, args, options)
   child = proc
   let out = ''
   let err = ''
@@ -152,4 +167,5 @@ exports.activate = context => {
   context.subscriptions.push(button, vscode.commands.registerCommand('sessionDispatcher.open', () => open(context)))
 }
 
+exports.findClaude = findClaude
 exports.deactivate = stop
