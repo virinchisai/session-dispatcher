@@ -32,8 +32,17 @@ with tempfile.TemporaryDirectory() as top:
     os.mkdir(plain)
 
     # Windows: claude itself with a new console; the folder is only the working directory.
-    ok, _, [(argv, more)] = opened(hostile, system='nt', claude='claude', has=['claude'])
-    assert ok and argv == ['claude', '--name', 'worker-7'] and more['cwd'] == hostile and more['creationflags'] == 16
+    binary = os.path.join(top, 'claude.exe')
+    open(binary, 'w').close()
+    ok, _, [(argv, more)] = opened(hostile, system='nt', claude='claude', env={'PATH': os.pathsep.join(['.', top])})
+    assert ok and argv == [binary, '--name', 'worker-7'] and more['cwd'] == hostile and more['creationflags'] == 16
+
+    # A claude in the current folder or a relative PATH entry is never started.
+    here = os.getcwd()
+    os.chdir(top)
+    ok, said, calls = opened(plain, system='nt', claude='claude', env={'PATH': os.pathsep.join(['.', ''])})
+    os.chdir(here)
+    assert not ok and not calls and 'not found' in said, said
 
     # Linux: each part is its own argument.
     for found, flags in (('gnome-terminal', ['--']), ('konsole', ['-e']), ('xfce4-terminal', ['-x']), ('kitty', [])):

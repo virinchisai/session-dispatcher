@@ -28,6 +28,18 @@ def clean():
     return {key: value for key, value in os.environ.items() if key not in MARKS and not key.startswith('CLAUDE_AGENT_SDK_')}
 
 
+def installed(claude):
+    """claude as a full path, from absolute PATH entries only: Windows also searches the current folder."""
+    if os.path.isabs(claude):
+        return claude if os.path.isfile(claude) else None
+    for folder in os.environ.get('PATH', '').split(os.pathsep):
+        for suffix in ('.exe', '.cmd', ''):
+            found = os.path.join(folder, claude + suffix)
+            if os.path.isabs(folder) and os.path.isfile(found):
+                return found
+    return None
+
+
 def terminal():
     """The command prefix that opens a window, or '' when there is none."""
     if os.environ.get('WSL_DISTRO_NAME'):
@@ -52,7 +64,10 @@ def start(name, folder, claude):
     try:
         if os.name == 'nt':
             # No shell and no terminal program: Windows gives the process a console window of its own.
-            subprocess.Popen([shutil.which(claude) or claude, '--name', name], cwd=folder, env=clean(), creationflags=subprocess.CREATE_NEW_CONSOLE)
+            found = installed(claude)
+            if not found:
+                return False, f'Not opened: {claude} was not found on PATH.'
+            subprocess.Popen([found, '--name', name], cwd=folder, env=clean(), creationflags=subprocess.CREATE_NEW_CONSOLE)
         else:
             opener = terminal()
             if not opener:
