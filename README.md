@@ -101,6 +101,15 @@ project folder and for the dispatcher's own folder. Run `claude` once in each, a
 
 If you set `CLAUDE_CONFIG_DIR`, the second folder is `session-dispatcher` inside it.
 
+### Updating
+
+In Claude Code:
+
+    /plugin marketplace update session-dispatcher
+    /plugin update session-dispatcher@session-dispatcher
+
+Restart Claude Code afterwards. Update the VS Code extension from the Extensions view.
+
 ## Use
 
     /session-dispatcher        board pane and a browser link
