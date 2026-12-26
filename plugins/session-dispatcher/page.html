@@ -637,14 +637,16 @@ const SHEETS = {
       ...(here.length ? [] : [el('p', 'Nothing approved here yet.', 'soft')])),
     part('What you did on GitHub', ...(mywork?.done ?? []).map(one => group('log', el('time', clock(one.at)),
     Object.assign(el('a', `${one.what} ${one.thread}`, 'item wrap'), { href: /^https:\/\/github\.com\//.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }))),
-    ...(mywork?.done?.length ? [] : [el('p', 'Nothing read yet.', 'soft')]))]
+    ...(mywork?.done?.length ? [] : [el('p', mywork?.why || 'Nothing read yet.', 'soft')]))]
   },
   setup() {
     return (mywork.setup ?? []).map(({ title, names }) => part(`${title} (${names.length})`, el('p', names.join(' · ') || 'None.', 'wrap')))
   },
   work() {
+    const why = mywork.why ? [el('p', mywork.why, 'wrap')] : []
+    if (mywork.why && !mywork.sections.length) return why
     const text = standup(mywork)
-    return [part('Stand-up', el('pre', text, 'wrap'), group('acts', button('Copy', () => copy(text), 'copy standup'))), el('p', `Read from GitHub ${clock(mywork.at)}. It is read again after ten minutes.`, 'soft'),
+    return [...why, part('Stand-up', el('pre', text, 'wrap'), group('acts', button('Copy', () => copy(text), 'copy standup'))), el('p', `Read from GitHub ${clock(mywork.at)}. It is read again after ten minutes.`, 'soft'),
       ...mywork.sections.map(({ title, items }) => part(`${title} (${items.length})`, ...items.slice(0, 30).map(one => group('card',
         Object.assign(el('a', `${one.thread} ${one.title}`, 'item wrap'), { href: /^https:/.test(one.url) ? one.url : '#', target: '_blank', rel: 'noreferrer' }), group('acts', button('Give to a free session', () => giveTo(one), 'give ' + title + one.thread)))),
       ...(items.length ? [] : [el('p', 'Nothing.', 'soft')])))]
@@ -685,7 +687,7 @@ const SHEETS = {
     return [
       part('Study while idle',
         el('p', `${runs.length} of ${most} runs in the last 24 hours, $${runs.reduce((sum, one) => sum + (one.usd ?? 0), 0).toFixed(2)}. ${why ? `Not now: ${why}.` : 'Free to study.'}`, 'wrap'),
-        group('acts', button(on ? 'Turn study off' : 'Turn study on', async () => { await call('study', true, { to: on ? 'off' : 'on' }); readDesk() }, 'study'))),
+        ...(on === null ? [] : [group('acts', button(on ? 'Turn study off' : 'Turn study on', async () => { await call('study', true, { to: on ? 'off' : 'on' }); readDesk() }, 'study'))])),
       shelf('Waiting for your OK', 'proposed', 'None. A lesson is proposed when you change or drop a draft and say why.'),
       shelf('In use', 'keep', 'None yet. Agents read these before each task.'),
       shelf('Turned down', 'drop', 'None.'),

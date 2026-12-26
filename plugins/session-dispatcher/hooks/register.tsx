@@ -432,7 +432,7 @@ async function* lines($: EngineInterface, child: Child) {
 /** One request from the web page. Never throws: the server waits for exactly one reply. */
 /** Posts the draft the user read on the Drafts tab and confirmed. */
 async function post($: EngineInterface, { thread = '', agent = '', sum = '' }: Request) {
-  const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/hooks/post.py`, thread, agent, sum], { cwd: $.plugin.root })
+  const ran = await $.process.run([await python($), '-I', `${$.plugin.root}/hooks/post.py`, thread, agent, sum], { cwd: $.plugin.root })
   return ran.exitCode === 0 ? ran.stdout.trim() : `Not posted: ${ran.stderr.slice(-200)}`
 }
 

@@ -42,8 +42,8 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 - Claude Code 2.1.356 or later. It uses plugin hooks modules, so older versions may not load it. If
   `/session-dispatcher` is answered by Claude in words instead of giving a link, the plugin did not load: update
   Claude Code, and do not ask Claude to build the page for you, which costs tokens.
-- Python 3. macOS, Linux and WSL need the name `python3`. On Windows `python3`, `python` or `py` will do for the page,
-  but the GitHub watch skills and posting a draft still need `python3`.
+- Python 3. macOS, Linux and WSL need the name `python3`. On Windows `python3`, `python` or `py` will do for the page
+  and for posting a draft, but the GitHub watch skills still need `python3`.
 - `gh`, signed in, if you want work taken from GitHub.
 
 | System | State |
@@ -51,7 +51,7 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 | macOS | Supported. Built and used here. |
 | Linux | Meant to work. CI runs the automated tests; not yet tried in a real session. |
 | WSL | Not tested; expected to behave like Linux. |
-| Windows | Experimental. CI runs the automated tests; not yet tried in a real session. Needs [Git for Windows](https://git-scm.com/download/win). |
+| Windows | Experimental. CI runs the automated tests; not yet tried in a real session. Needs [Git for Windows](https://git-scm.com/download/win). The GitHub watch skills still need `python3`. |
 
 The office, the page and the dispatcher are not macOS only. **New session** is: it opens Terminal.
 Reports from Linux, WSL and Windows are welcome.

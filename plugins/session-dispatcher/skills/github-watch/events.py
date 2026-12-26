@@ -732,7 +732,7 @@ def desk(folder):
     elif book.get('scanned') and now() - when(book['scanned']) > datetime.timedelta(minutes=15):
         trouble.append(f"No look at GitHub since {book['scanned']}: no open session runs the watch")
     return {'drafts': drafts, 'trouble': trouble, 'costs': costs, 'runs': runs[-20:][::-1], 'lessons': book.get('lessons', []),
-            'study': {'on': book.get('study') != 'off', 'why': no_study(folder, book), 'runs': studied(book), 'most': STUDIES},
+            'study': {'on': book.get('study') != 'off' if read(f'{folder}/config.json', {}).get('study') else None, 'why': no_study(folder, book), 'runs': studied(book), 'most': STUDIES},
             'log': book.get('log', [])[-100:][::-1], 'scanned': book.get('scanned', '')}
 
 
@@ -787,11 +787,13 @@ def setup(home):
         except (OSError, ValueError):
             return {}
 
-    main, settings = held(f'{home}/.claude.json'), held(f'{home}/.claude/settings.json')
+    moved = os.environ.get('CLAUDE_CONFIG_DIR')
+    config = moved or f'{home}/.claude'
+    main, settings = held(f'{moved or home}/.claude.json'), held(f'{config}/settings.json')
     servers = set(main.get('mcpServers', {}))
     for project in main.get('projects', {}).values():
         servers |= set(project.get('mcpServers', {}))
-    skills = [os.path.basename(os.path.dirname(path)) for path in glob.glob(f'{home}/.claude/skills/*/SKILL.md')]
+    skills = [os.path.basename(os.path.dirname(path)) for path in glob.glob(f'{config}/skills/*/SKILL.md')]
     return [{'title': 'MCP servers (your settings; not those plugins or connectors add)', 'names': sorted(servers)},
             {'title': 'Plugins turned on', 'names': sorted(name for name, on in settings.get('enabledPlugins', {}).items() if on)},
             {'title': 'Your skills', 'names': sorted(skills)},
@@ -804,8 +806,19 @@ def mywork(folder, connect=client, feed=happened):
     if held.get('at') and now() - when(held['at']) < FRESH:
         return held
     config = read(f'{folder}/config.json', {})
+    local = {'setup': setup(os.path.expanduser('~'))}  # read from files: shown even when GitHub cannot be
     if not config.get('repos'):  # a search with no repo: would cover all of GitHub
-        return {'at': stamp(now()), 'sections': []}
+        return {'at': stamp(now()), 'sections': [], **local}
+    try:
+        held = {'at': stamp(now()), **local, **asked(config, connect, feed)}
+    except (RuntimeError, OSError, subprocess.SubprocessError) as err:  # no gh, or not signed in; not kept, so the next read retries
+        return {'at': stamp(now()), 'sections': [], **held, **local, 'why': f'GitHub could not be read: {err}'}
+    os.makedirs(folder, exist_ok=True)
+    write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
+    return held
+
+
+def asked(config, connect, feed):
     ask, me = connect(config.get('user', ''))
     scope = ' '.join(f'repo:{repo}' for repo in config['repos'])
     part = 'number title url repository{name} comments(last:1){nodes{author{login}}}'
@@ -819,10 +832,7 @@ def mywork(folder, connect=client, feed=happened):
     mine = search(ask, f'{scope} is:open author:{me}', '...on Issue{number repository{name}} ...on PullRequest{number repository{name}}')
     own = sorted({f"{one['repository']['name']}#{one['number']}" for one in mine}
                  | {one['thread'] for part_ in sections if part_['title'] == 'Assigned to you' for one in part_['items']})
-    held = {'at': stamp(now()), 'setup': setup(os.path.expanduser('~')), 'own': own, 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
-    os.makedirs(folder, exist_ok=True)
-    write(f'{folder}/work.json', json.dumps(held, ensure_ascii=False))
-    return held
+    return {'own': own, 'sections': sections, 'done': feed(config.get('user', ''), me, config['repos'])}
 
 
 def front(folder):

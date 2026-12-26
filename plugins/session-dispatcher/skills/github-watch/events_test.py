@@ -128,6 +128,7 @@ with tempfile.TemporaryDirectory() as folder:
             call(*args, **more)
         except SystemExit as err:
             return str(err)
+    ev.find_gh = lambda: 'gh'  # the fetch is local git: a machine without GitHub CLI runs this too
     path = ev.worktree(folder, 'api#1', connect=connect)
     assert os.path.isfile(f'{path}/.git') and ev.worktree(folder, 'api#1', connect=connect) == path, 'made once, then used again'
     assert not ev.git(f'{folder}/work/api', 'status', '--porcelain')[1], 'the clone stays clean'
@@ -186,6 +187,7 @@ if os.name != 'nt':  # the stand-in claude is a shell script
         answers(good)
         usage(10, 10)
         assert 'options' in ev.study(folder)['skipped'], 'off unless the option is on'
+        assert ev.desk(folder)['study']['on'] is None, 'no switch to offer while the option is off'
         ev.write(f'{folder}/config.json', json.dumps({'claude': fake, 'study': True}))
         for five, week in ((60, 10), (10, 60), (None, 10)):
             usage(five, week)
@@ -243,6 +245,19 @@ with tempfile.TemporaryDirectory() as folder:
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': []}))
     assert ev.mywork(folder, lambda user: 1 / 0)['sections'] == [], 'no repositories: nothing is asked'
+    assert 'setup' in ev.mywork(folder, lambda user: 1 / 0), 'Setup is local: shown without repositories'
+with tempfile.TemporaryDirectory() as folder:
+    ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
+
+    def signed_out(user):
+        raise RuntimeError('please run:  gh auth login')
+
+    shown = ev.mywork(folder, signed_out)
+    assert shown['sections'] == [] and 'setup' in shown and 'gh auth login' in shown['why'], 'without gh the tabs still load and say why'
+    assert not os.path.exists(f'{folder}/work.json'), 'a failure is not kept'
+    ev.write(f'{folder}/work.json', json.dumps({'at': '2020-01-01T00:00:00Z', 'sections': [{'title': 'S', 'items': []}], 'done': []}))
+    shown = ev.mywork(folder, signed_out)
+    assert [one['title'] for one in shown['sections']] == ['S'] and shown['at'] == '2020-01-01T00:00:00Z' and shown['why'], 'a later failure keeps what was read'
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
     one = {'thread': 'api#1', 'kind': 'comment', 'agent': 'advisor', 'state': 'draft', 'drafts': ['advisor'], 'changed': '2026-01-01T00:00:00Z', 'title': 'T', 'url': 'https://github.com/acme/api/issues/1'}
@@ -287,9 +302,16 @@ with tempfile.TemporaryDirectory() as home:
     ev.write(f'{home}/.claude/skills/tidy/SKILL.md', 'x')
     ev.write(f'{home}/.claude.json', json.dumps({'mcpServers': {'one': {'env': {'KEY': 'secret-value'}}}, 'projects': {'/a': {'mcpServers': {'two': {}}}}}))
     ev.write(f'{home}/.claude/settings.json', json.dumps({'enabledPlugins': {'p@m': True, 'off@m': False}, 'hooks': {'Stop': [{}]}}))
+    os.environ.pop('CLAUDE_CONFIG_DIR', None)
     seen = ev.setup(home)
     assert [one['names'] for one in seen] == [['one', 'two'], ['p@m'], ['tidy'], ['Stop: 1']]
     assert 'secret-value' not in json.dumps(seen)
+    os.makedirs(f'{home}/moved')
+    ev.write(f'{home}/moved/.claude.json', json.dumps({'mcpServers': {'three': {}}}))
+    ev.write(f'{home}/moved/settings.json', json.dumps({'enabledPlugins': {'q@m': True}}))
+    os.environ['CLAUDE_CONFIG_DIR'] = f'{home}/moved'
+    assert [one['names'] for one in ev.setup(home)] == [['three'], ['q@m'], [], []], 'CLAUDE_CONFIG_DIR is where Claude Code keeps them'
+    del os.environ['CLAUDE_CONFIG_DIR']
 with tempfile.TemporaryDirectory() as folder:
     ev.write(f'{folder}/config.json', json.dumps({'repos': ['acme/api']}))
     os.makedirs(f'{folder}/drafts')

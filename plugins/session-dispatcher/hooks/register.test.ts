@@ -224,6 +224,13 @@ test('approving a draft runs post with exactly what the page showed', ON, async 
   expect(w.calls.find(argv => String(argv[2]).endsWith('/hooks/post.py'))?.slice(-3)).toEqual(['api#1', 'advisor', 'abc'])
 })
 
+test('on Windows posting a draft runs the Python that works', ON, async ($, on) => {
+  const w = world($, on, { env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\dev' }, pythons: ['py'], requests: [{ action: 'post', thread: 'api#1', agent: 'advisor', sum: 'abc' }] })
+  await w.command()
+  await settle()
+  expect(w.calls.find(argv => String(argv[2]).endsWith('/hooks/post.py'))?.[0]).toBe('py')
+})
+
 test('a message reaches a listed session, marked as no approval; others are refused', ON, async ($, on) => {
   const w = world($, on, {
     agents: SESSIONS,
