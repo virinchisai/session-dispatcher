@@ -33,6 +33,9 @@ const RUN = [
 
 type Setup = { agents?: object[]; store?: Record<string, unknown>; board?: string; isPlaced?: boolean; requests?: object[]; startError?: string; startThrows?: boolean; scan?: object; events?: string; claims?: () => string; env?: Record<string, string>; gone?: string[]; pythons?: string[] }
 
+// On Windows the engine hands a path to fs as C:\\home\\dev\\...: compare it in one spelling.
+const posix = (path: string) => path.replaceAll('\\', '/').replace(/^[A-Za-z]:/, '')
+
 function world($: any, on: any, setup: Setup = {}) {
   const calls: string[][] = []
   const sent: { to: string; text: string }[] = []
@@ -42,7 +45,7 @@ function world($: any, on: any, setup: Setup = {}) {
   const clock = mock.clock(on, { now: 10_000_000 })
   mock.store(on, setup.store ?? {})
   mock.env(on, { HOME, ...setup.env })
-  on('fs.exists', (_: unknown, e: any) => ({ value: !setup.gone?.some(end => e.path.endsWith(end)) }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: !setup.gone?.some(end => posix(e.path).endsWith(end)) }))
   const out = (stdout: string) => ({
     value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   })
@@ -51,7 +54,7 @@ function world($: any, on: any, setup: Setup = {}) {
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: setup.isPlaced === false ? { isPlaced: false, reason: 'no surface' } : { isPlaced: true } }))
   on('fs.write', (_: unknown, e: any) => {
-    written[e.path] = e.text
+    written[posix(e.path)] = e.text
     return { value: undefined }
   })
   on('fs.read', (_: unknown, e: any) => ({ value: e.path.endsWith('board.md') ? (setup.board ?? '') : e.path.endsWith('events.json') ? (setup.events ?? '') : e.path.endsWith('claims.md') ? (setup.claims?.() ?? '') : '' }))

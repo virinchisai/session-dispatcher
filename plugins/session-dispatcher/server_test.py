@@ -49,7 +49,6 @@ assert status('/view', token=secret) == 200
 assert status('/off', token=secret) == 200
 assert status('/off') == 403
 assert status('/shots') == 403 and status('/shot', body=b'{"name": "x"}') == 403
-assert status('/shot', token=secret, body=b'{"name": "../../etc/hosts"}') == 404
 assert status('/off', token='wrong') == 403
 assert status('/off', token=secret, host='evil.example') == 403
 assert status('/', host='evil.example', post=False) == 403
@@ -98,4 +97,20 @@ with tempfile.TemporaryDirectory() as folder:
     names = [one['name'] for one in page.shots()]
     assert names[:2] == ['Screenshot 1.png', 'Screenshot 2.jpg'] and len(names) == 12, names
     assert not {'taxes.png', 'Screenshot notes.txt', 'Screenshot link.png'} & set(names), names
+
+    # Over HTTP, against a folder made here: a CI machine may have none.
+    web = page.ThreadingHTTPServer(('127.0.0.1', 0), page.Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{web.server_address[1]}'
+    shot = lambda name: status('/shot', token=page.TOKEN, body=json.dumps({'name': name}).encode())
+    assert shot('Screenshot 1.png') == 200
+    for name in ('../../etc/hosts', '/etc/hosts', f'{folder}/Screenshot 1.png', f'../{os.path.basename(folder)}/Screenshot 1.png',
+                 'taxes.png', 'Screenshot link.png'):
+        assert shot(name) == 404, name
+    # No folder: an error in words for any name, and no file.
+    page.shot_folder = lambda: os.path.join(folder, 'none')
+    with urllib.request.urlopen(urllib.request.Request(f'{base}/shot', data=b'{"name": "../../etc/hosts"}', headers={'X-Token': page.TOKEN}), timeout=10) as res:
+        assert list(json.load(res)) == ['error']
+    web.shutdown()
+    web.server_close()
 print('server.py ok', file=sys.stderr)
