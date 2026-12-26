@@ -45,8 +45,7 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 
 - macOS. Linux, WSL (use a WSL window) and Windows are not yet tried in a real session; see the
   [requirements per system](https://github.com/virinchisai/session-dispatcher#requirements).
-- Claude Code 2.1.356 or later, and Python 3. On Windows `python3`, `python` or `py` will do for the page, but the
-  GitHub watch skills still need `python3`.
+- Claude Code 2.1.356 or later, and Python 3. On Windows `python3`, `python` or `py` will do.
 - `gh`, signed in, if you want work taken from GitHub.
 
 ## Set up

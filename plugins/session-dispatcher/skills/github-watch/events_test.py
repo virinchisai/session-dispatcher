@@ -5,7 +5,9 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 
 spec = importlib.util.spec_from_file_location('events', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'events.py'))
@@ -339,4 +341,25 @@ with tempfile.TemporaryDirectory() as folder:
         raise AssertionError('a moved pull request is not approved')
     except SystemExit:
         assert calls == ['repos/acme/api/pulls/7']
+# The skills start events.py through events.sh, which takes whichever Python 3 this system has.
+with tempfile.TemporaryDirectory() as folder:
+    here = os.path.dirname(os.path.abspath(__file__)).replace(os.sep, '/')
+    real = sys.executable.replace(os.sep, '/')
+
+    def through(works):
+        """Runs events.sh with only `works` answering; the others fail as a Store alias does."""
+        for name in ('python3', 'python', 'py'):
+            body = f'[ "$1" = -3 ] && shift\nexec "{real}" "$@"' if name == works else 'exit 9'
+            with open(f'{folder}/{name}', 'w', newline='\n') as stub:
+                stub.write(f'#!/bin/sh\n{body}\n')
+            os.chmod(f'{folder}/{name}', 0o755)
+        env = {**os.environ, 'PATH': folder + os.pathsep + os.environ['PATH'], 'CLAUDE_CONFIG_DIR': folder}
+        return subprocess.run([shutil.which('sh'), f'{here}/events.sh', 'front'], capture_output=True, text=True, encoding='utf-8', env=env)
+
+    for works in ('python3', 'python', 'py'):
+        ran = through(works)
+        assert ran.returncode == 0 and ran.stdout.strip(), (works, ran.stderr)
+    ran = through('')
+    assert ran.returncode == 127 and 'Python 3 was not found' in ran.stderr, ran.stderr
+
 print('events.py ok')
