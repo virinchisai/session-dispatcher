@@ -67,7 +67,9 @@ def start(name, folder, claude):
             found = installed(claude)
             if not found:
                 return False, f'Not opened: {claude} was not found on PATH.'
-            subprocess.Popen([found, '--name', name], cwd=folder, env=clean(), creationflags=subprocess.CREATE_NEW_CONSOLE)
+            # A claude.cmd runs in cmd.exe, which would otherwise look for bare names such as node in the project folder.
+            env = {**clean(), 'NoDefaultCurrentDirectoryInExePath': '1'}
+            subprocess.Popen([found, '--name', name], cwd=folder, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
         else:
             opener = terminal()
             if not opener:

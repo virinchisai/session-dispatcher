@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as top:
     open(binary, 'w').close()
     ok, _, [(argv, more)] = opened(hostile, system='nt', claude='claude', env={'PATH': os.pathsep.join(['.', top])})
     assert ok and argv == [binary, '--name', 'worker-7'] and more['cwd'] == hostile and more['creationflags'] == 16
+    assert more['env']['NoDefaultCurrentDirectoryInExePath'] == '1'
 
     # A claude in the current folder or a relative PATH entry is never started.
     here = os.getcwd()
