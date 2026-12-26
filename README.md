@@ -32,6 +32,9 @@ and which GitHub items are claimed. A background dispatcher can hand review and 
 
 - A dispatcher that hands waiting work to free sessions.
 - A GitHub watch with reviewer, investigator, advisor, patcher and doctor agents that stop at a draft.
+- A secret check: a draft that looks like it holds an API key or private key is not posted from the office. It matches
+  patterns, so it can miss some, and text posted with `gh` from a chat is not checked.
+- **New session** opens a terminal window on macOS, Linux (with a display), WSL and Windows.
 
 ![My work: a stand-up and what waits on you](docs/my-work.png)
 
@@ -198,7 +201,7 @@ After the plugin is installed, build and install the extension:
 
     cd vscode
     npx @vscode/vsce package
-    code --install-extension session-dispatcher-0.3.3.vsix
+    code --install-extension session-dispatcher-0.3.4.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 

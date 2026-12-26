@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- README: the secret check for drafts, and supported systems.
+
 ## 0.3.3
 
 - New session works on Windows, Linux and WSL; claude is found when installed as claude.cmd.

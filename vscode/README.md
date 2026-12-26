@@ -36,6 +36,8 @@ on what, who waits for you, who is free. Click a worker to see its last steps or
 
 - A dispatcher that hands waiting work to free sessions.
 - A GitHub watch with reviewer, investigator, advisor, patcher and doctor agents that stop at a draft.
+- A secret check: a draft that looks like it holds an API key or private key is not posted from the office. It matches
+  patterns, so it can miss some, and text posted with `gh` from a chat is not checked.
 
 **New session** opens a terminal window on macOS, Linux (with a display), WSL and Windows.
 
@@ -43,7 +45,7 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 
 ## Requirements
 
-- macOS. Linux, WSL (use a WSL window) and Windows are not yet tried in a real session; see the
+- macOS, Linux, WSL (use a WSL window) or Windows. Only macOS has been tried in a real session; see the
   [requirements per system](https://github.com/virinchisai/session-dispatcher#requirements).
 - Claude Code 2.1.356 or later, and Python 3. On Windows `python3`, `python` or `py` will do.
 - `gh`, signed in, if you want work taken from GitHub.
