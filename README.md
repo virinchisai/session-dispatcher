@@ -169,7 +169,7 @@ After the plugin is installed, build and install the extension:
 
     cd vscode
     npx @vscode/vsce package
-    code --install-extension session-dispatcher-0.3.0.vsix
+    code --install-extension session-dispatcher-0.3.1.vsix
 
 Reload the window, then run **Session Dispatcher: Open** or press **Dispatcher** in the status bar.
 

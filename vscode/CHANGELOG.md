@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Fixes the first run on Linux, WSL and Windows, and the panel in remote windows. Use it with version 0.9.1 of the plugin.
+
 ## 0.3.0
 
 - Experimental Windows support. It needs version 0.9.0 of the plugin.
