@@ -61,6 +61,15 @@ Credits and more in the [repository](https://github.com/virinchisai/session-disp
 The extension uses `~/.local/bin/claude` (`claude.exe` on Windows), else `claude` on PATH. Set
 `sessionDispatcher.claudePath` for anything else.
 
+## Updating
+
+In Claude Code:
+
+    /plugin marketplace update session-dispatcher
+    /plugin update session-dispatcher@session-dispatcher
+
+Restart Claude Code afterwards. Update this extension from the Extensions view.
+
 ## What it runs
 
 - Opening the panel starts one headless Claude Code session that serves the page on `127.0.0.1`, behind a random token.
